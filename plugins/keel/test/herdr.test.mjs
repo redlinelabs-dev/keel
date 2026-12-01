@@ -103,18 +103,31 @@ function findParentOf(root, name) {
 }
 
 /**
- * A real process resume's checks pass for: a minute old or more, with no
- * child stopped or in its terminal's foreground. pid 1 usually is; in a
- * container whose pid 1 just started, another one is. Found, not assumed.
+ * A real process resume's checks pass for: OLD_S old or more (resume needs
+ * SHELL_SETTLE_S, 10), with no child stopped or in its terminal's foreground.
+ * pid 1 usually is; in a container whose pid 1 just started, another one is.
+ * Found, not assumed. A CI VM can start the tests under a minute after boot,
+ * when nothing is that old yet, so the oldest candidate is waited for rather
+ * than refused: ages only grow.
  */
+const OLD_S = 15;
 const OLD = (() => {
   const rows = spawnSync("ps", ["-A", "-o", "pid=,ppid=,tty=,etime=,stat="], { encoding: "utf-8" }).stdout
     .split("\n").map((l) => l.trim().split(/\s+/)).filter((f) => f.length >= 5);
   const secs = (e) => e.split(/[-:]/).map(Number).reverse().reduce((t, v, i) => t + v * [1, 60, 3600, 86400][i], 0);
-  const fine = ([pid, , tty, etime]) => secs(etime) >= 60 &&
+  const clear = ([pid, , tty]) =>
     !rows.some(([, pp, ctty, , stat]) => pp === pid && (stat.includes("T") || (stat.includes("+") && ctty === tty)));
-  const pick = rows.find((r) => r[0] === "1" && fine(r)) ?? rows.find(fine);
-  if (!pick) throw new Error("no process old enough to stand in for a settled shell");
+  // The ps that made `rows` and this test process are clear but short-lived.
+  const candidates = rows.filter((r) => clear(r) && r[1] !== String(process.pid) && r[0] !== String(process.pid));
+  const pick = candidates.find((r) => r[0] === "1" && secs(r[3]) >= OLD_S) ??
+    candidates.reduce((a, r) => (a && secs(a[3]) >= secs(r[3]) ? a : r), null);
+  if (!pick) throw new Error("no process to stand in for a settled shell");
+  const short = OLD_S - secs(pick[3]);
+  if (short > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, (short + 1) * 1000);
+  // A young pick can exit during the wait; fail here, clearly, not later as "no ps".
+  try { process.kill(Number(pick[0]), 0); } catch (e) {
+    if (e.code !== "EPERM") throw new Error("no process old enough to stand in for a settled shell");
+  }
   return Number(pick[0]);
 })();
 
