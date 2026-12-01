@@ -32,7 +32,8 @@
  * Derived from PAI's SecurityValidator (Daniel Miessler's PAI, MIT).
  */
 
-import { readFileSync, appendFileSync, mkdirSync, existsSync, realpathSync, statSync, readdirSync } from "node:fs";
+import { readFileSync, appendFileSync, mkdirSync, existsSync, realpathSync, statSync, lstatSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { homedir, hostname } from "node:os";
 import { join, dirname, basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -276,7 +277,7 @@ if (overlay) {
 function compile(rules) {
   return (rules ?? []).map((r) => {
     try {
-      return { re: new RegExp(r.pattern, "i"), reason: r.reason };
+      return { re: new RegExp(r.pattern, "i"), reason: r.reason, skipWhenGitTracked: r.skipWhenGitTracked === true };
     } catch (e) {
       if (tool === "Bash") {
         block(
@@ -624,6 +625,163 @@ function checkDeletion(command, raw) {
   }
 }
 
+// ── tracked .env files (Bash) ───────────────────────────────────────────────
+
+/**
+ * A .env that matches what the repo's remote already holds is what everyone
+ * with the repo has: defaults and placeholders, with the real values in an
+ * ignored .env.local. Asking before printing it trains the user to approve
+ * .env reads without looking. So a rule marked skipWhenGitTracked (the
+ * shipped .env print rule) is skipped for one narrow shape, and every part
+ * of it is an allowlist, because the guard judges a file before the shell
+ * runs and must be judging the file the shell will read:
+ *
+ *   - the whole raw command is ONE reader (cat, head, tail, grep, egrep,
+ *     fgrep, nl, tac, cut, column, strings) followed by plain words:
+ *     letters, digits and . / ~ @ % + = : , _ - only. No quotes, backslash,
+ *     separator, redirect (2>/dev/null aside), substitution or glob, so
+ *     nothing runs before the read, nothing changes directory (env -C,
+ *     sudo -D, a spelled-out cd), and no word is hidden from this parse.
+ *   - each option is on that reader's allowlist (no tail -f, grep -r or -f),
+ *     and every operand (grep's pattern aside) is a .env path, not even a
+ *     template, so no other file rides along: relative, ~/ or absolute, with no .. and
+ *     no other ~ form. Its directory, resolved from
+ *     the real cwd the hook event reports, must be its own realpath: no
+ *     symlinked directory anywhere between. The file is regular (lstat), not
+ *     a symlink, and not a hardlink to ssh/aws/gpg key material.
+ *   - git, run in the file's directory, says it is tracked, matched by no
+ *     ignore rule even though tracked (a force-added .env under an ignored
+ *     path is an accident), and byte-identical to the blob at the branch's
+ *     upstream, or at origin/HEAD when there is no upstream, either one
+ *     only when it resolves to a refs/remotes/ ref. Not HEAD, and not an
+ *     upstream that is a local branch: a local `git commit -am wip` must not
+ *     launder a typed-in key.
+ *
+ * Anything else, any git failure, or 3 seconds spent keeps the ask. Only the
+ * marked rule is skipped.
+ *
+ * Git runs in a repo the agent may have just cloned, whose config can name
+ * commands. Seen running here: core.fsmonitor (ls-files), a clean filter
+ * (hash-object), and core.sshCommand through a partial clone's lazy fetch
+ * (rev-parse). The calls force fsmonitor off, pass --no-filters and
+ * --no-lazy-fetch, set protocol.allow=never, and drop GIT_DIR, GIT_CONFIG*
+ * and kin from the environment. A config-named command reachable some other
+ * way is not covered. KEEL_TRACKED_ENV_OFF=1 turns the skip off.
+ */
+// Each reader's allowed option words; anything else (tail -f, grep -r, grep
+// -f FILE, a long option) keeps the ask. NUMBER_OPTS take a digits word next.
+const GREP_OPTS = /^-(?:[nivcwxEFhHoqsLl]+|[ABCm]\d+)$/;
+const HEAD_OPTS = /^-(?:[nc]?\d+|[qv]+)$/;
+const ENV_READERS = {
+  cat: /^-[nAbeEstTuv]+$/,
+  tac: null,
+  head: HEAD_OPTS,
+  tail: HEAD_OPTS,
+  grep: GREP_OPTS,
+  egrep: GREP_OPTS,
+  fgrep: GREP_OPTS,
+  nl: null,
+  cut: /^-(?:[bcf][\d,-]+|d.)$/,
+  column: /^-t$/,
+  strings: null,
+};
+const NUMBER_OPTS = { head: ["-n", "-c"], tail: ["-n", "-c"], grep: ["-A", "-B", "-C", "-m"], egrep: ["-A", "-B", "-C", "-m"], fgrep: ["-A", "-B", "-C", "-m"] };
+const PLAIN_WORD = /^[A-Za-z0-9_.\/~@%+=:,-]+$/;
+const ENV_NAME = /(?:^|\/)\.env(?:\.[\w-]+)?$/;
+const ENV_TEMPLATE = /(?:^|\/)\.env\.(?:example|sample|template|dist)$/;
+const GIT_ENV_DROP = /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|COMMON_DIR|NAMESPACE|CONFIG\w*|EXTERNAL_DIFF|EXEC_PATH|SSH\w*|PROXY_COMMAND|ASKPASS)$/;
+
+function gitSays(dir, args, deadline) {
+  const left = Math.min(1000, deadline - Date.now());
+  if (left <= 0) return { status: -1, out: "" };
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" };
+  for (const k of Object.keys(env)) if (GIT_ENV_DROP.test(k)) delete env[k];
+  const r = spawnSync(
+    "git",
+    ["--no-lazy-fetch", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", ...args],
+    { cwd: dir, env, encoding: "utf-8", timeout: left, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  return r.error ? { status: -1, out: "" } : { status: r.status, out: String(r.stdout ?? "").trim() };
+}
+
+/** The absolute file the shell will open for this word, or null if that isn't certain. */
+function placeEnvPath(word, cwd) {
+  let base, rel;
+  if (word.startsWith("~/")) [base, rel] = [homedir(), word.slice(2)];
+  else if (word.startsWith("/")) [base, rel] = ["/", word.slice(1)];
+  else [base, rel] = [cwd, word];
+  if (rel.includes("~") || rel.split("/").includes("..")) return null;
+  try {
+    const abs = resolve(realpathSync(base), rel);
+    if (realpathSync(dirname(abs)) !== dirname(abs)) return null;
+    return abs;
+  } catch {
+    return null;
+  }
+}
+
+function matchesRemote(abs, deadline) {
+  let st;
+  try { st = lstatSync(abs); } catch { return false; }
+  if (!st.isFile() || sharesInodeWithKeyMaterial(abs)) return false;
+  const dir = dirname(abs);
+  const name = `./${basename(abs)}`;
+  if (gitSays(dir, ["ls-files", "--error-unmatch", "--", name], deadline).status !== 0) return false;
+  if (gitSays(dir, ["check-ignore", "--no-index", "-q", "--", name], deadline).status !== 1) return false;
+  // The ref must be remote-tracking: an upstream can be a local branch
+  // (branch.<b>.remote = .), and comparing to that compares to a local commit.
+  const remoteRef = (r) => r.status === 0 && /^refs\/remotes\/[^\s]+$/.test(r.out) ? r.out : null;
+  const ref =
+    remoteRef(gitSays(dir, ["rev-parse", "--symbolic-full-name", "@{upstream}"], deadline)) ??
+    remoteRef(gitSays(dir, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], deadline));
+  if (!ref) return false;
+  const shared = gitSays(dir, ["rev-parse", "--verify", "-q", `${ref}:${name}`], deadline);
+  if (shared.status !== 0 || !/^[0-9a-f]{40,64}$/.test(shared.out)) return false;
+  const work = gitSays(dir, ["hash-object", "--no-filters", "--", name], deadline);
+  return work.status === 0 && work.out === shared.out;
+}
+
+function onlyTrackedEnvFiles(raw) {
+  if (process.env.KEEL_TRACKED_ENV_OFF === "1") return false;
+  const cwd = typeof input?.cwd === "string" ? input.cwd : "";
+  if (!cwd.startsWith("/")) return false;
+  // `2>/dev/null` is the one redirect let through: it sends stderr nowhere.
+  const words = raw.trim().split(/[ \t]+/).filter((w) => w !== "2>/dev/null");
+  const reader = words[0];
+  if (words.length < 2 || words.length > 32 || !Object.hasOwn(ENV_READERS, reader)) return false;
+  if (!words.every((w) => PLAIN_WORD.test(w))) return false;
+  // Every operand is a file the command reads, so every one must be a .env
+  // this check judges (or a template): no other file rides along. grep's
+  // first operand is its pattern.
+  const paths = [];
+  let patternDue = /grep$/.test(reader);
+  let optionsDone = false;
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (!optionsDone && w === "--") { optionsDone = true; continue; }
+    if (!optionsDone && w.length > 1 && w.startsWith("-")) {
+      if (NUMBER_OPTS[reader]?.includes(w)) {
+        if (!/^\d+$/.test(words[i + 1] ?? "")) return false;
+        i++;
+      } else if (!ENV_READERS[reader]?.test(w)) {
+        return false;
+      }
+      continue;
+    }
+    if (patternDue) { patternDue = false; continue; }
+    // A template operand would ride along unjudged (it can be a symlink to
+    // anything), and a template alone never needs this skip.
+    if (ENV_TEMPLATE.test(w) || !ENV_NAME.test(w)) return false;
+    paths.push(w);
+  }
+  if (paths.length === 0 || paths.length > 4) return false;
+  const deadline = Date.now() + 3000;
+  return paths.every((p) => {
+    const abs = placeEnvPath(p, cwd);
+    return abs !== null && matchesRemote(abs, deadline);
+  });
+}
+
 // ── dispatch ────────────────────────────────────────────────────────────────
 if (tool === "Bash") {
   const raw = String(ti.command ?? "");
@@ -711,6 +869,10 @@ if (tool === "Bash") {
 
   for (const r of compile(policy.bash?.confirm)) {
     if (r.re.test(scanned)) {
+      if (r.skipWhenGitTracked && onlyTrackedEnvFiles(raw)) {
+        record("allowed", "a plain read of .env files tracked by git, not ignored, and identical to the remote's copy", raw);
+        continue;
+      }
       record("confirm", r.reason, raw);
       ask(`[keel] ${r.reason}\n\nCommand: ${raw.slice(0, 300)}\n\nProceed?`);
     }

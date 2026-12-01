@@ -14,7 +14,7 @@ The point is leverage, not bulk — a minimal customization of the stock tool th
 a second brain across projects and machines, without keel ever becoming a second
 product you maintain.
 
-> **Status:** v0.9, personal tool built in the open. Issues and PRs welcome and may be
+> **Status:** v0.10, personal tool built in the open. Issues and PRs welcome and may be
 > politely declined. Fork freely; that's what the licence is for.
 
 ---
@@ -102,6 +102,23 @@ that opens with `env|`, of a `grep`, `rg`, `ag` or `ack` that starts the command
 the rewrite: the agent retries, you aren't asked.
 Both are pattern checks on the command text, so some shapes reach neither (`"env" | grep`,
 `x=$(env)`, `scripts/env` without `./`, `stdbuf /opt/env`), and `bash.allow` exempts either.
+
+Printing a `.env` or `.env.<suffix>` file with a reader such as `cat`, `grep` or `less`
+asks; templates (`.env.example`, `.sample`, `.template`, `.dist`) pass. The ask is skipped
+for one shape: the whole command is a single `cat`, `head`, `tail`, `grep`, `nl`, `tac`,
+`cut`, `column` or `strings` with plain, unquoted words (`2>/dev/null` allowed), options
+from a short list per reader (no `tail -f`, `grep -r` or `grep -f`), and no file operand
+other than `.env` files (not even a template). Git must say every one of those `.env` files is
+tracked, not matched by an ignore rule, and identical to the copy on the branch's upstream
+or `origin/HEAD`, whichever is a remote-tracking ref. That copy is what everyone with the
+repo already has; the real values usually sit in an ignored `.env.local`, which still
+asks, as does a `.env` edited or committed locally but not pushed. The path must be a
+regular file reached without `..` or a symlinked directory, resolved from the working
+directory the hook event reports. Anything else keeps the ask: a second command, a
+redirect, quotes, a variable, a wrapper such as `env` or `sudo`, a git error, or more than
+3 seconds of checking. The git calls run with the repo's fsmonitor, clean filters and lazy
+fetch off; `KEEL_TRACKED_ENV_OFF=1` turns the skip off. The Read tool is not gated on
+`.env` files at all.
 
 An agent that edits a file through the shell (`sed -i`, a `python - <<EOF` script)
 puts the new text in the command, so a test that mentions an attack shape gets asked
