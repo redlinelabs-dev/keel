@@ -57,7 +57,9 @@ import Base from "../layouts/Base.astro";
             remote <code>git remote -v</code> prints, plus any <code>-R</code>,
             <code>GH_REPO</code> or <code>gh-resolved</code> default, is on github.com
             under an owner in the overlay's <code>github.owners</code>. Git is asked
-            locally, with no network call. Remote config can be rewritten, so it's a
+            locally, with no network call. <code>keel setup</code> can fill the list:
+            with <code>gh</code> signed in, it shows your login and orgs and adds them
+            after you say yes. Remote config can be rewritten, so it's a
             seatbelt, not a sandbox. An empty list keeps the prompt, and
             <code>gh gist create</code> always prompts.</li>
             <li><strong>Private keys are off limits to the file tools.</strong> That covers
