@@ -128,12 +128,15 @@ describe("redirect: rm -r/-f on a path built from a variable", () => {
       assert.match(r.stderr, /"\$\{VAR:\?\}"/, "the reason names the guarded form");
       assert.match(r.stderr, /literal path/);
       assert.match(r.stderr, /"\$\{1:\?\}"/, "the reason names the guarded positional form");
+      // "$@" has no inline guarded form; the reason must name one that passes (below).
+      assert.match(r.stderr, /for f in "\$@"; do rm -rf -- "\$\{f:\?\}"; done/, "the reason names the guarded loop");
     });
   }
 
   const passes = [
     ["a guarded variable", 'rm -rf "${DIR:?}"'],
     ["a guarded positional parameter", 'rm -rf "${1:?}/x"'],
+    ["the guarded loop the reason names for \"$@\"", 'for f in "$@"; do rm -rf -- "${f:?}"; done'],
     ["the PID, which is never empty", "rm -rf /tmp/build.$$"],
     ["a guarded variable with a suffix", 'rm -rf "${DIR:?}/build"'],
     ["a guarded variable after --", 'rm -rf -- "${T:?}"'],

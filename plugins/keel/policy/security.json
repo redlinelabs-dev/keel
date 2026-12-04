@@ -91,7 +91,7 @@
       },
       {
         "pattern": "(?:^|[\\n;&|({`]|\\b(?:do|then|else|xargs|sudo|exec)(?:\\s+-\\S+)*\\s)\\s*rm\\s+(?:-{1,2}[a-z][\\w-]*\\s+)*(?:-[a-z]*[rf][a-z]*|--recursive|--force)\\b[^\\n;&|]*\\$(?:[a-z_0-9@*]|\\{(?:[a-z_]\\w*|[0-9]+|[@*])\\})",
-        "reason": "rm -r/-f on a path built from a variable that could be empty, which widens the delete: rm -rf \"$DIR/x\" with DIR empty removes /x. Rewrite and retry with each variable guarded as \"${VAR:?}\" (rm -rf \"${DIR:?}/x\"; a positional parameter as \"${1:?}\", and for \"$@\" check the count first), so an empty one stops the command, or with a literal path."
+        "reason": "rm -r/-f on a path built from a variable that could be empty, which widens the delete: rm -rf \"$DIR/x\" with DIR empty removes /x. Rewrite and retry with each variable guarded as \"${VAR:?}\" (rm -rf \"${DIR:?}/x\"; a positional parameter as \"${1:?}\"; for \"$@\" or $* loop over the arguments: for f in \"$@\"; do rm -rf -- \"${f:?}\"; done), so an empty one stops the command, or with a literal path."
       }
     ],
     "confirm": [

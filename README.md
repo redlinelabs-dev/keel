@@ -110,7 +110,8 @@ names the rewrite: guard each variable as `"${VAR:?}"`, so an empty one stops th
 command, or use a literal path. The rule needs `rm` where a command starts (the line's
 start, after `;`, `&`, `|`, `(`, `{` or a backtick, or after `do`, `then`, `else`,
 `xargs`, `sudo` or `exec`) and a `$NAME`, `${NAME}` or positional parameter (`$1`, `$@`,
-`$*`, guarded as `"${1:?}"`) later in the same command. It doesn't reach `$(...)` or
+`$*`, guarded as `"${1:?}"`; `"$@"` has no guarded form, so the reason names a loop,
+`for f in "$@"; do rm -rf -- "${f:?}"; done`) later in the same command. It doesn't reach `$(...)` or
 `${NAME:-default}`. `rm -rf $HOME` and its kin
 still hit the catastrophe block, which runs first.
 
