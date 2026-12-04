@@ -1051,7 +1051,8 @@ function onlyTrackedEnvFiles(raw) {
  *     not plainly github.com keeps the confirm: gh can map an ssh host alias
  *     to GitHub, and this check can't see that mapping;
  *   - every remote's gh-resolved default (other than "base"), any -R/--repo
- *     value and GH_REPO name a listed owner too.
+ *     value and GH_REPO name a listed owner too;
+ *   - GH_HOST, if set, is github.com.
  *
  * Git is asked with ADR-0005's hardening (gitSays): time limits, no lazy
  * fetch, fsmonitor off, protocol disabled, GIT_* dropped. No network call, and
@@ -1081,6 +1082,10 @@ function prToListedOwners(raw) {
   if (owners.length === 0) return null;
   const cwd = typeof input?.cwd === "string" ? input.cwd : "";
   if (!cwd.startsWith("/")) return null;
+  // gh resolves an owner/repo shorthand (-R, GH_REPO) against GH_HOST, so a
+  // listed owner name on another host is not the owner's github.com repo.
+  const host = process.env.GH_HOST?.trim();
+  if (host && host.toLowerCase() !== "github.com") return null;
 
   const text = stripMessagePayloads(raw).trim();
   if (!/^gh[ \t]+pr[ \t]+create(?:[ \t]|$)/.test(text)) return null;

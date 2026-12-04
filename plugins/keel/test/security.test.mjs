@@ -540,6 +540,11 @@ describe("confirm: a pull request to a listed owner's repo goes through", () => 
   test("still asks: GH_REPO in the environment names an unlisted owner", () => {
     assert.ok(isAsk(pr(repo(), PR, OWNERS, { GH_REPO: "someone/app" })));
   });
+  test("still asks: GH_HOST in the environment names a host other than github.com", () => {
+    assert.ok(isAsk(pr(repo(), `${PR} -R mine/other`, OWNERS, { GH_HOST: "ghe.corp.example" })), "-R shorthand resolves against GH_HOST");
+    assert.ok(isAsk(pr(repo(), PR, OWNERS, { GH_HOST: "ghe.corp.example" })), "no -R");
+    assert.ok(isAllow(pr(repo(), PR, OWNERS, { GH_HOST: "github.com" })), "GH_HOST=github.com is the default");
+  });
   test("still asks: no remote, no repo, no cwd", () => {
     assert.ok(isAsk(pr(repo(null), PR)), "no remote");
     const bare = mkdtempSync(join(tmpdir(), "keel-pr-"));

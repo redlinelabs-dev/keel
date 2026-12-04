@@ -207,7 +207,7 @@ when the whole command is one `gh pr create` with no separator, pipe, redirect, 
 substitution outside its quoted title and body; every URL `git remote -v` prints is a
 `github.com` URL with a listed owner; and any `-R`/`--repo`, `GH_REPO` or `gh-resolved`
 default names a listed owner too. A remote on another host, an ssh host alias included,
-keeps the confirm. Git is asked with the same hardening as the `.env` check, with no network
+or a `GH_HOST` other than `github.com`, keeps the confirm. Git is asked with the same hardening as the `.env` check, with no network
 call and no reading of `gh`'s credentials. Remote config is local and an agent can rewrite
 it, so this is a seatbelt against accidents, not a defence against an agent set on evading
 it. An empty or missing list keeps the confirm. `gh gist create` always confirms, because a gist can

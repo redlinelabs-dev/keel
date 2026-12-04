@@ -93,7 +93,8 @@ import Base from "../layouts/Base.astro";
             <code>gh pr create</code> skips its confirm when it runs alone and every
             remote <code>git remote -v</code> prints, plus any <code>-R</code>,
             <code>GH_REPO</code> or <code>gh-resolved</code> default, is on github.com
-            under an owner in the overlay's <code>github.owners</code>. Git is asked
+            under an owner in the overlay's <code>github.owners</code>, and
+            <code>GH_HOST</code>, if set, is github.com. Git is asked
             locally, with no network call. <code>keel setup</code> can fill the list:
             with <code>gh</code> signed in, it shows your login and orgs and adds them
             after you say yes. Remote config can be rewritten, so it's a
