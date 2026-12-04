@@ -25,9 +25,10 @@ import Base from "../layouts/Base.astro";
         <div class="card">
           <h3>a seatbelt</h3>
           <p class="big">Some mistakes shouldn't be possible.</p>
-          <p>keel refuses the few shell commands that can wreck a computer outright. It
+          <p>keel refuses the few shell commands that can wreck a computer outright.
           For the common shell commands that send private files somewhere else, it
-          sends the agent back to a safer form, or stops to ask when there isn't one.
+          sends the agent back to a safer form, or stops to confirm with you when there
+          isn't one.
           It's a seatbelt, not a sandbox. It guards against accidents, not against
           someone determined to get out. Fast workers have accidents, and some of them
           can't be undone.
@@ -103,10 +104,11 @@ import Base from "../layouts/Base.astro";
           <ul class="itemlist">
             <li><span class="tag config">config</span> <strong>The seatbelt.</strong>
             keel refuses the few shell commands that can wreck a machine. For the common
-            ones that send private files elsewhere, it steers the agent to a safer form,
-            or asks you when there isn't one. If you start a run to leave on its own, the
-            guard refuses those instead and tells the agent to skip the step and list it
-            for you. <a href="/technical#guard">How →</a></li>
+            ones that send private files elsewhere, it redirects the agent to a safer form,
+            or confirms with you when there isn't one. If you launch a run in unattended
+            mode (<code>KEEL_GUARD_UNATTENDED=1</code>), the guard refuses those instead
+            and tells the agent to skip the step and list it for you. It doesn't detect
+            an unattended run on its own. <a href="/technical#guard">How →</a></li>
             <li><span class="tag config">config</span> <strong>The "reading isn't obeying"
             stamp</strong> on web pages, search results, and content from connected apps.
             <a href="/technical#ingest">How →</a></li>

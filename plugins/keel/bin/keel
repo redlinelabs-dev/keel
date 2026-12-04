@@ -1431,7 +1431,7 @@ async function githubOwnersStep(flags, interactive, rl) {
   const file = policyOverlayPath();
   const byHand = `add them by hand to ${file}:\n     { "github": { "owners": ["your-login", "your-org"] } }`;
   console.log(`${c.bold("GitHub owners")}`);
-  console.log(`  ${c.dim("gh pr create goes through without a prompt for repos these own.")}`);
+  console.log(`  ${c.dim("gh pr create goes through without a confirm for repos these own.")}`);
 
   const { overlay, error } = loadOverlay(file);
   if (error) {
@@ -2000,13 +2000,13 @@ async function cmdDoctor(argv = []) {
 
   editHabitCheck();
 
-  console.log(problems ?`\n${c.red(`${problems} problem(s)`)}\n` : `\n${c.green("all good")}\n`);
+  console.log(problems ? `\n${c.red(`${problems} problem(s)`)}\n` : `\n${c.green("all good")}\n`);
   process.exit(problems ? 1 : 0);
 }
 
 /**
  * ── overlay rules a shipped redirect makes redundant (#41) ──────────────────
- * Before 0.12 the owner steered agents with overlay blocks that copied shipped
+ * Before 0.12 the owner redirected agents with overlay blocks that copied shipped
  * patterns and named a rewrite. The shipped policy now carries those as
  * bash.redirect, and the copies become corpses: overlay blocks run before any
  * redirect, and a copy coarser than the shipped pattern keeps catching
@@ -2145,23 +2145,22 @@ async function overlayRedundancyCheck(flags) {
  * ── the edit habit ──────────────────────────────────────────────────────────
  * An agent that edits files through the shell (sed -i, an interpreter heredoc,
  * cat > file <<EOF) puts the new text into the command, so a test row that
- * mentions an attack shape makes the guard ask the human. The guard can't
- * steer this itself: pointing the
- * agent at Edit/Write would carry the same text past every command rule (the
- * review of #27). What prevents it is instruction text, and doctor can check
+ * mentions an attack shape makes the guard confirm with the human. The guard
+ * can't redirect this itself: pointing the agent at Edit/Write would carry
+ * the same text past every command rule (the review of #27). What prevents it is instruction text, and doctor can check
  * two things about that, both falsifiable:
  *
  *   - present: the global CLAUDE.md has a paragraph naming the Edit or Write
  *     tool and sed or heredocs. A text match. It can't tell whether agents
  *     follow it, and it reads only CONFIG_DIR/CLAUDE.md, not project files.
- *   - working: of the guard's shell-command asks in the last 7 days (its own
- *     security log, where an `unattended` block stands in for the ask it
- *     replaced), how many were sed -i or heredoc scripts, the shapes
+ *   - working: of the guard's shell-command confirms in the last 7 days (its
+ *     own security log, where an `unattended` block stands in for the confirm
+ *     it replaced), how many were sed -i or heredoc scripts, the shapes
  *     isShellEdit names. A heredoc script may only read; the count says
  *     what the command looked like, not what it did.
  *
  * Advisory: never counted as a problem, since the rule is a preference and
- * the asks are still asks. KEEL_EDIT_CHECK_OFF=1 turns it off.
+ * the confirms are still confirms. KEEL_EDIT_CHECK_OFF=1 turns it off.
  */
 const EDIT_RULE_SUGGESTION =
   "**Edit files with the Edit and Write tools, not the shell.** No `sed -i`, no\n" +
@@ -2317,7 +2316,7 @@ function editHabit(now = Date.now()) {
       try { r = JSON.parse(line); } catch { continue; }
       if (!r || typeof r !== "object") continue;
       // An unattended record is a confirm nobody could answer, so it counts
-      // as the ask it replaced; a redirected one never reached the owner.
+      // as the confirm it replaced; a redirected one never reached the owner.
       const asked = r.verdict === "confirm" || r.verdict === "unattended";
       if (!asked || r.tool !== "Bash" || !(Date.parse(r.ts) >= since)) continue;
       asks++;
@@ -2334,12 +2333,12 @@ function editHabitCheck() {
   }
   const { rule, asks, edits } = editHabit();
   const where = join(CONFIG_DIR, "CLAUDE.md").replace(homedir(), "~");
-  const tally = c.dim(`(${edits} of ${asks} shell-command ask(s) in 7 days were shaped like sed -i or a heredoc script)`);
+  const tally = c.dim(`(${edits} of ${asks} shell-command confirm(s) in 7 days were shaped like sed -i or a heredoc script)`);
   const named = "a paragraph naming the Edit/Write tool and sed or heredocs";
   if (rule && !edits) {
     console.log(`  ${c.green("✔")} edit habit: ${named} in ${where} ${tally}`);
   } else if (rule) {
-    console.log(`  ${c.yellow("!")} edit habit: ${named} in ${where}, and those asks continue ${tally}`);
+    console.log(`  ${c.yellow("!")} edit habit: ${named} in ${where}, and those confirms continue ${tally}`);
     console.log(`      ${c.dim("subagents may not see it; repeat it in the briefs you give them, or make it stronger")}`);
   } else if (edits) {
     console.log(`  ${c.yellow("!")} edit habit: no paragraph naming the Edit/Write tool and sed or heredocs in ${where} ${tally}`);
@@ -2728,7 +2727,7 @@ const SETTINGS_RULES = [
     why: [
       "Recoverable but expensive, and exactly the shape you want a pause on rather than a block —",
       "sometimes a force-push is genuinely what you meant. `ask` prompts; it does not refuse.",
-      "keel's own guard already asks on force-push; these add the reset and clean forms, and",
+      "keel's own guard already confirms a force-push; these add the reset and clean forms, and",
       "cover the case where the hook is disabled.",
     ],
     key: ["permissions", "ask"],

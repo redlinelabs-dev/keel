@@ -43,14 +43,15 @@ import Base from "../layouts/Base.astro";
             and the guard tells them apart.</li>
             <li><strong>Redirects.</strong> Rules in <code>bash.redirect</code> refuse a
             command with exit 2 and a reason naming its safe form, so the agent retries
-            without you. They run after the blocks and before the asks, and the log
+            without you. They run after the blocks, and only when no confirm rule matches
+            (a confirm has no safe rewrite, so it wins), and the log
             records them as <code>redirected</code>. The shipped ones include environment
             dumps (<code>env</code> or <code>printenv</code> before <code>|</code>,
             <code>&gt;</code> or the end): name the variable, write <code>[e]nv</code> in a
             search, or <code>compgen -e</code> for names.</li>
-            <li><strong>Chains split.</strong> A command that would prompt, chained to
+            <li><strong>Chains split.</strong> A command that would confirm, chained to
             others with <code>&amp;&amp;</code>, <code>||</code>, <code>;</code> or a
-            newline, is redirected to run alone, so the prompt holds back only it. Pipes,
+            newline, is redirected to run alone, so the confirm holds back only it. Pipes,
             a lone <code>&amp;</code>, quoted text, loops, <code>if</code> and
             <code>case</code> don't split. A <code>( )</code> subshell or
             <code>{ }</code> group whose body is a plain sequence does. A confirm
@@ -65,7 +66,7 @@ import Base from "../layouts/Base.astro";
             <code>"$&#123;VAR:?&#125;"</code> or a literal path, since an empty variable widens the
             delete. <code>rm -rf $HOME</code> still hits the catastrophe block first.</li>
             <li><strong>Sends and dumps with a safe form.</strong> Four more shell-command
-            rules, once asks, redirect. <code>curl</code> or <code>wget</code> sending data
+            rules, once confirms, redirect. <code>curl</code> or <code>wget</code> sending data
             with a secret-sounding word later on the line: curl alone on its own line, retried
             in a shell loop, not <code>--retry-delay</code>. A local file uploaded over HTTP:
             the body inline, or the Edit or Write tool for text that mentions curl.
@@ -78,8 +79,8 @@ import Base from "../layouts/Base.astro";
             <code>curl</code> or <code>wget</code> piped into <code>sh</code>,
             <code>bash</code>, <code>zsh</code>, <code>python</code> or <code>perl</code>
             is redirected: download it to a file, read it, then run the file. This moves
-            the check from you to the agent. You used to be asked, and those asks went
-            through unread. The agent reads the script now, and nothing guards running the
+            the check from you to the agent. You used to be asked, and those confirms went
+            through mostly unread. The agent reads the script now, and nothing guards running the
             downloaded file. Inline programs that read the download as data
             (<code>python3 -c</code>, <code>-m</code>, <code>perl -e</code>,
             <code>bash -c</code>) pass.</li>
@@ -89,39 +90,39 @@ import Base from "../layouts/Base.astro";
             can add rules, or exempt shipped ones with <code>bash.allow</code> and
             <code>paths.allow</code>.</li>
             <li><strong>Pull requests to your own repos go through.</strong>
-            <code>gh pr create</code> skips its prompt when it runs alone and every
+            <code>gh pr create</code> skips its confirm when it runs alone and every
             remote <code>git remote -v</code> prints, plus any <code>-R</code>,
             <code>GH_REPO</code> or <code>gh-resolved</code> default, is on github.com
             under an owner in the overlay's <code>github.owners</code>. Git is asked
             locally, with no network call. <code>keel setup</code> can fill the list:
             with <code>gh</code> signed in, it shows your login and orgs and adds them
             after you say yes. Remote config can be rewritten, so it's a
-            seatbelt, not a sandbox. An empty list keeps the prompt, and
-            <code>gh gist create</code> always prompts.</li>
+            seatbelt, not a sandbox. An empty list keeps the confirm, and
+            <code>gh gist create</code> always confirms.</li>
             <li><strong>Private keys are off limits to the file tools.</strong> That covers
             the usual names: <code>id_*</code>, <code>*.pem</code>, <code>*.key</code>,
             and <code>~/.aws/credentials</code>. A key with an unusual name, like a bare
             <code>deploykey</code>, needs a line in <code>paths.zeroAccess</code>.
-            <code>paths.confirmRead</code> turns the block into a prompt, and the block
+            <code>paths.confirmRead</code> turns the block into a confirm, and the block
             message says how.</li>
             <li><strong>Aliases don't get around it.</strong> For covered paths, the file
             tool check follows symlinks and matches hardlinks by inode. Running
-            <code>ln</code> on a key prompts in Bash before the link exists.</li>
+            <code>ln</code> on a key confirms in Bash before the link exists.</li>
             <li><strong>Bash is the backup net.</strong> Shell reads such as
             <code>cat</code>, <code>cp</code>, <code>openssl</code>, and
-            <code>tar ~/.ssh</code> prompt. So do node, python, ruby, and perl when they
+            <code>tar ~/.ssh</code> confirm. So do node, python, ruby, and perl when they
             name a key. An unusual enough command can still get through. The file tool
             check is the guarantee.</li>
-            <li><strong>Edits to the policy file prompt.</strong> The file tools prompt
+            <li><strong>Edits to the policy file confirm.</strong> The file tools confirm
             at whatever path <code>KEEL_POLICY_FILE</code> names. Shell and interpreter
-            writes prompt too: a redirect, <code>sed -i</code>, <code>node -e</code>,
+            writes confirm too: a redirect, <code>sed -i</code>, <code>node -e</code>,
             <code>ruby -e</code>. This check runs before the policy's own allow list, so
             a policy that allows everything still can't approve its own rewrite. A shell
             path hidden behind a variable can get through. The file tool check catches
             it.</li>
             <li id="unattended"><strong>Unattended runs.</strong> Launched with
-            <code>KEEL_GUARD_UNATTENDED=1</code>, every point where the guard would prompt
-            blocks instead: shell-command prompts, <code>paths.confirmRead</code>,
+            <code>KEEL_GUARD_UNATTENDED=1</code>, every point where the guard would confirm
+            blocks instead: shell-command confirms, <code>paths.confirmRead</code>,
             <code>paths.confirmWrite</code>, and edits or shell writes to the policy file.
             The reason tells the agent to skip the step, list it in its final report, and
             carry on; that part is instruction text. The step doesn't run either way. A
