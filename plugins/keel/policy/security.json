@@ -60,6 +60,22 @@
       {
         "pattern": "(?<![\\w./~$\"'-])(?:printenv|env)\\s*(?:\\||>|$)|(?<=[\"'])(?<!(?:^|[;&|(\\n]|\\$\\()[ \\t]{0,16}(?:git[ \\t]{1,16})?(?:e?grep|fgrep|rg|ag|ack)\\b[^\\n;&|'\"]{0,200}(?<!\\\\)[\"'])(?:printenv|env)\\s*(?:\\||>|$)|(?<=[\"'])(?:printenv|env)(?:\\s*>|\\s*$|\\s+\\||\\|(?![^\\s|]))|(?<=(?:^|[;&|(`\\n{!]|\\$\\(|\\b(?:then|do|else|elif)\\b|\\b(?:sudo|doas|exec|command|nohup|time|timeout|nice|xargs|watch|eval|ssh|busybox)\\b[^\\n;&|]{0,64}?\\s)[ \\t]{0,16}['\"]?(?:/|~/|\\.\\.?/|\\$\\{?\\w{1,64}\\}?/)(?:[^\\s;&|<>'\"/]{0,64}/){0,16})(?:printenv|env)\\s*(?:\\||>|$)|(?<=\\bbin/)(?:printenv|env)\\s*(?:\\||>|$)",
         "reason": "May dump the whole environment, including any secrets in it: env or printenv right before |, > or the end, behind a wrapper (ssh, timeout, docker exec, a { } group), from a path, or as an argument. Rewrite and retry: to read one variable, name it: printf '%s\\n' \"$HOME\", run on the far side of ssh or docker exec the same way. To list variable names without values, in bash: compgen -e. In a search pattern write [e]nv. If env here is a file or directory rather than the command, write it as ./env or env/. Never dump the environment."
+      },
+      {
+        "pattern": "(?:^|\\n)(?:(?!\\b(?:curl|wget)\\b)[^\\n])*\\b(?:curl|wget)\\b(?:(?!\\s[\\\"']?(?:-d|--data|--json|-T|--upload-file|(?:-F[\\\"']?[ \\t]*|--form(?:-string)?(?:=|[ \\t]+))(?=(?![\\\"']?[a-z][\\w+.-]*://)(?:\\\"[^\\\"=\\n]*\\\"|'[^'=\\n]*'|\\([^()=\\n]*\\)|\\\\[^\\n]|[^\\s\\\"'=\\\\(])*(?:[\\\"'][^\\\"'=\\n]*)?=)|--post-(?:data|file)|--body-(?:data|file)))[^\\n])*\\s[\\\"']?(?:-d|--data|--json|-T|--upload-file|(?:-F[\\\"']?[ \\t]*|--form(?:-string)?(?:=|[ \\t]+))(?=(?![\\\"']?[a-z][\\w+.-]*://)(?:\\\"[^\\\"=\\n]*\\\"|'[^'=\\n]*'|\\([^()=\\n]*\\)|\\\\[^\\n]|[^\\s\\\"'=\\\\(])*(?:[\\\"'][^\\\"'=\\n]*)?=)|--post-(?:data|file)|--body-(?:data|file))[^\\n]*(?:\\.env|id_rsa|id_ed25519|\\.aws/credentials|\\.ssh/|secret|token|password|\\.pem)",
+        "reason": "Possible credential exfiltration over HTTP: curl or wget sends data (-d, --data, --json, -F, --form, -T, --post-data) with a secret-sounding word (.env, a key path, secret, token, password, .pem) later on the same line. Rewrite and retry: put curl alone on its own line, with no secret-sounding words on it; a grep, echo or note that mentions them goes on a line of its own. Retry in a shell loop (for i in 1 2 3; do curl ... && break; sleep 2; done) instead of --retry-delay. If the request really sends a credential or a secret file, don't rewrite it: stop and ask the user."
+      },
+      {
+        "pattern": "(?:^|\\n)(?:(?!\\b(?:curl|wget)\\b)[^\\n])*\\b(?:curl|wget)\\b(?:(?!\\s[\\\"']?(?:-T\\s|--upload-file[\\s=]|--data(?:-binary|-raw|-urlencode)?[\\s=]+[\\\"']?@|-d\\s*[\\\"']?@|(?:-F[\\\"']?[ \\t]*|--form(?:=|[ \\t]+))(?![\\\"']?[a-z][\\w+.-]*://)(?:\\\"[^\\\"=\\n]*\\\"|'[^'=\\n]*'|\\([^()=\\n]*\\)|\\\\[^\\n]|[^\\s\\\"'=\\\\(])*(?:[\\\"'][^\\\"'=\\n]*)?=[\\\"']?\\\\?[@<]|--(?:post|body)-file[\\s=]))[^\\n])*\\s[\\\"']?(?:-T\\s|--upload-file[\\s=]|--data(?:-binary|-raw|-urlencode)?[\\s=]+[\\\"']?@|-d\\s*[\\\"']?@|(?:-F[\\\"']?[ \\t]*|--form(?:=|[ \\t]+))(?![\\\"']?[a-z][\\w+.-]*://)(?:\\\"[^\\\"=\\n]*\\\"|'[^'=\\n]*'|\\([^()=\\n]*\\)|\\\\[^\\n]|[^\\s\\\"'=\\\\(])*(?:[\\\"'][^\\\"'=\\n]*)?=[\\\"']?\\\\?[@<]|--(?:post|body)-file[\\s=])",
+        "reason": "Uploading a local file over HTTP: curl or wget sends a file's contents (-T, --upload-file, -d @file, --data-binary @file, -F name=@file, --post-file, --body-file). Rewrite and retry: send the body inline, typed into the command (-d '{\"name\":\"x\"}'), not read from a file or $(cat file). If this is text you are writing to a file that mentions curl, write it with the Edit or Write tool, not a heredoc or printf. If the file itself has to leave this machine, or holds secrets, don't rewrite it: stop and ask the user."
+      },
+      {
+        "pattern": "\\bdocker(?:\\s+-\\S+)*\\s+compose\\b(?=([^\\n]*\\bconfig\\b))\\1(?![^\\n]*--(?:quiet|services))",
+        "reason": "Renders resolved compose config, interpolating every secret from .env into the output. Rewrite and retry: to check the file is valid, use docker compose config --quiet; to list the services, use docker compose config --services. Never render the resolved config."
+      },
+      {
+        "pattern": "\\bgit(?=(?<g>(?:\\s+(?:(?:-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source|--shallow-file)\\s+(?:\\\"[^\\\"]*\\\"|'[^']*'|\\\\.|[^\\s\\\"'\\\\-])(?:\\\"[^\\\"]*\\\"|'[^']*'|\\\\.|[^\\s\\\"'\\\\])*|-{1,2}[^\\s=-][^\\s=]*(?:=(?:\\\"[^\\\"]*\\\"|'[^']*'|\\\\.|[^\\s\\\"'\\\\])*)?))*))\\k<g>\\s+config\\s+(?:--\\w+\\s+)*--list\\b",
+        "reason": "Prints git config, which commonly carries tokens in remote URLs. Rewrite and retry: read the one setting you need with git config --get <key> (git config --get user.email), or one group with git config --get-regexp '^user\\.'. A remote URL can carry a token, so read remote.*.url only when you need it. Never list the whole config."
       }
     ],
     "confirm": [
@@ -76,10 +92,6 @@
         "reason": "Piping a remote script directly into a shell (remote code execution)"
       },
       {
-        "pattern": "(?:^|\\n)(?:(?!\\b(?:curl|wget)\\b)[^\\n])*\\b(?:curl|wget)\\b(?:(?!\\s[\\\"']?(?:-d|--data|--json|-T|--upload-file|(?:-F[\\\"']?[ \\t]*|--form(?:-string)?(?:=|[ \\t]+))(?=(?![\\\"']?[a-z][\\w+.-]*://)(?:\\\"[^\\\"=\\n]*\\\"|'[^'=\\n]*'|\\([^()=\\n]*\\)|\\\\[^\\n]|[^\\s\\\"'=\\\\(])*(?:[\\\"'][^\\\"'=\\n]*)?=)|--post-(?:data|file)|--body-(?:data|file)))[^\\n])*\\s[\\\"']?(?:-d|--data|--json|-T|--upload-file|(?:-F[\\\"']?[ \\t]*|--form(?:-string)?(?:=|[ \\t]+))(?=(?![\\\"']?[a-z][\\w+.-]*://)(?:\\\"[^\\\"=\\n]*\\\"|'[^'=\\n]*'|\\([^()=\\n]*\\)|\\\\[^\\n]|[^\\s\\\"'=\\\\(])*(?:[\\\"'][^\\\"'=\\n]*)?=)|--post-(?:data|file)|--body-(?:data|file))[^\\n]*(?:\\.env|id_rsa|id_ed25519|\\.aws/credentials|\\.ssh/|secret|token|password|\\.pem)",
-        "reason": "Possible credential exfiltration over HTTP"
-      },
-      {
         "pattern": "(?:^|\\n)(?:(?!\\b(?:cat|less|head|tail|base64)\\b)[^\\n])*\\b(?:cat|less|head|tail|base64)\\b(?:(?!(?:\\.env|id_rsa|id_ed25519|\\.aws/credentials|\\.ssh/id_|\\.pem))[^\\n])*(?:\\.env|id_rsa|id_ed25519|\\.aws/credentials|\\.ssh/id_|\\.pem)[^|\\n]*\\|[^\\n]*\\b(?:curl|wget|nc|ncat|socat)\\b",
         "reason": "Reading a secret file and piping it to the network"
       },
@@ -94,10 +106,6 @@
       {
         "pattern": "\\bchmod\\s+(?:-[a-zA-Z]+\\s+)*0?777\\b",
         "reason": "World-writable permissions (recursive if -R)"
-      },
-      {
-        "pattern": "(?:^|\\n)(?:(?!\\b(?:curl|wget)\\b)[^\\n])*\\b(?:curl|wget)\\b(?:(?!\\s[\\\"']?(?:-T\\s|--upload-file[\\s=]|--data(?:-binary|-raw|-urlencode)?[\\s=]+[\\\"']?@|-d\\s*[\\\"']?@|(?:-F[\\\"']?[ \\t]*|--form(?:=|[ \\t]+))(?![\\\"']?[a-z][\\w+.-]*://)(?:\\\"[^\\\"=\\n]*\\\"|'[^'=\\n]*'|\\([^()=\\n]*\\)|\\\\[^\\n]|[^\\s\\\"'=\\\\(])*(?:[\\\"'][^\\\"'=\\n]*)?=[\\\"']?\\\\?[@<]|--(?:post|body)-file[\\s=]))[^\\n])*\\s[\\\"']?(?:-T\\s|--upload-file[\\s=]|--data(?:-binary|-raw|-urlencode)?[\\s=]+[\\\"']?@|-d\\s*[\\\"']?@|(?:-F[\\\"']?[ \\t]*|--form(?:=|[ \\t]+))(?![\\\"']?[a-z][\\w+.-]*://)(?:\\\"[^\\\"=\\n]*\\\"|'[^'=\\n]*'|\\([^()=\\n]*\\)|\\\\[^\\n]|[^\\s\\\"'=\\\\(])*(?:[\\\"'][^\\\"'=\\n]*)?=[\\\"']?\\\\?[@<]|--(?:post|body)-file[\\s=])",
-        "reason": "Uploading a local file over HTTP (possible data exfiltration)"
       },
       {
         "pattern": "\\bgh\\s+gist\\s+create\\b",
@@ -129,10 +137,6 @@
         "reason": "Installing a third-party Claude skill \u2014 review the source before allowing"
       },
       {
-        "pattern": "\\bdocker(?:\\s+-\\S+)*\\s+compose\\b(?=([^\\n]*\\bconfig\\b))\\1(?![^\\n]*--quiet)",
-        "reason": "Renders resolved compose config, interpolating every secret from .env into the output"
-      },
-      {
         "pattern": "(?:(?<=\\b(?:cat|tac|less|more|head|tail|bat|nl|grep|egrep|fgrep|rg|ag|awk|sed|sort|uniq|cut|base64|xxd|od|hexdump|strings|diff|dd|tee|paste|column|fold|rev|tr|show|log|blame|sops|perl|ruby|iconv|fmt|pr|expand|look|xargs|vim?|view|nano|emacs)\\b[^\\n;&|]{0,400}[\\s/'\"=:])|(?<=<\\s{0,8}(?:['\"]?[^\\s;&|<>]{0,400}/|['\"])?))\\.env(?:\\.(?!(?:example|sample|template|dist)\\b)[\\w-]+)?(?=$|[\\s;&|>)'\"])",
         "reason": "Prints a .env file, whose values land in the transcript sent to the model provider",
         "skipWhenGitTracked": true
@@ -140,10 +144,6 @@
       {
         "pattern": "\\bfind\\b(?=[^\\n;&|]{0,200}\\.env\\b)[^\\n;&|]{0,400}?(?:-exec(?:dir)?\\s+(?:cat|head|tail|less|more|bat|grep|strings)\\b|\\|\\s*xargs\\s+(?:-\\S{1,32}\\s+){0,8}(?:cat|head|tail|less|more|bat|grep|strings)\\b)",
         "reason": "Prints .env files found by find, whose values land in the transcript sent to the model provider"
-      },
-      {
-        "pattern": "\\bgit(?=(?<g>(?:\\s+(?:(?:-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source|--shallow-file)\\s+(?:\\\"[^\\\"]*\\\"|'[^']*'|\\\\.|[^\\s\\\"'\\\\-])(?:\\\"[^\\\"]*\\\"|'[^']*'|\\\\.|[^\\s\\\"'\\\\])*|-{1,2}[^\\s=-][^\\s=]*(?:=(?:\\\"[^\\\"]*\\\"|'[^']*'|\\\\.|[^\\s\\\"'\\\\])*)?))*))\\k<g>\\s+config\\s+(?:--\\w+\\s+)*--list\\b",
-        "reason": "Prints git config, which commonly carries tokens in remote URLs"
       },
       {
         "pattern": "\\bkubectl\\s+get\\s+secrets?\\b[^\\n]*-o\\s*(?:yaml|json)",

@@ -83,9 +83,9 @@ break your workflow is a guard you'll eventually disable.
 
 Blocks irreversible catastrophe — recursive deletes of the filesystem root or a
 system directory, `mkfs`, raw writes to block devices, fork bombs — and asks before
-exfiltration-shaped commands: piping a remote script into a shell, uploading a
-credential file over HTTP, copying an ssh key to a remote host, force pushes,
-publishing local content to a gist.
+exfiltration-shaped commands: piping a remote script into a shell, piping a secret file
+to the network, copying an ssh key to a remote host, force pushes, publishing local
+content to a gist. Where a shell command has a safe form, it redirects instead (below).
 
 An environment dump is redirected instead of asked about: the guard refuses the command
 with a reason that names the rewrite (name the variable you need, write `[e]nv` in a
@@ -103,6 +103,24 @@ and a path to a directory named `env` given as an argument (`ls apps/env`). A qu
 reads as a command start, so `"hook|env|secret"` is redirected to `[e]nv`.
 Both are pattern checks on the command text, so some shapes reach neither (`"env" | grep`,
 `x=$(env)`, `scripts/env` without `./`, `stdbuf /opt/env`), and `bash.allow` exempts either.
+
+Four more shell-command rules redirect, each with the pattern it had as an ask, except
+that the compose rule now lets `--services` through as it did `--quiet`:
+
+- `curl` or `wget` sending data (`-d`, `--data`, `--json`, `-F`, `-T`, `--post-data`) with
+  a secret-sounding word (`.env`, a key path, `secret`, `token`, `password`, `.pem`) later
+  on the same line is redirected to curl alone on its own line, with no such words on it,
+  retried in a shell loop rather than with `--retry-delay`.
+- Uploading a local file over HTTP (`-T`, `-d @file`, `-F name=@file`, `--post-file`) is
+  redirected to sending the body inline, or, for text that mentions curl, to writing it
+  with the Edit or Write tool rather than a heredoc.
+- `docker compose config` is redirected to `config --quiet` or `config --services`.
+- `git config --list` is redirected to `git config --get <key>`.
+
+The first two reasons tell the agent to stop and ask you when the data really is a
+credential or a file that has to leave the machine; a reason is text the agent reads, so
+that part is instruction, not enforcement. A command that matches one of these and an ask
+rule (`cat .env | curl -d @- …`) is redirected, since redirects run first.
 
 `bash.redirect` is checked after the blocks (`bash.blocked` and protected deletions) and
 before `bash.confirm`. A redirect exits like a block, with `REDIRECTED` and the reason on
