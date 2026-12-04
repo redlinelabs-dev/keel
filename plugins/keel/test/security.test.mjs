@@ -490,6 +490,21 @@ describe("confirm: a pull request to a listed owner's repo goes through", () => 
     assert.ok(isAllow(pr(d, `${PR} --repo=mine/other`)), "--repo=");
     assert.ok(isAllow(pr(join(d, "sub"), PR)), "cwd below the root");
   });
+  test("allowed: a body with ; | & < > after a quoted title (every payload is stripped, not just the first)", () => {
+    const d = repo();
+    const bodies = [
+      `gh pr create --title 'guard: x' --body 'what broke; why this shape | what it costs'`,
+      `gh pr create --title "guard: x" --body "run keel doctor && keel update > log"`,
+      `gh pr create -t 'x' -b 'a; b' --base main`,
+      `gh pr create --body 'a; b' --title 'c | d' --draft`,
+    ];
+    for (const cmd of bodies) assert.ok(isAllow(pr(d, cmd)), cmd);
+    // Unquoted text after the last payload is still scanned.
+    const after = `gh pr create --title 'x' --body 'a; b' ; echo done`;
+    assert.ok(!isAllow(pr(d, after)), "a real separator after the payloads");
+    // A backtick in a double-quoted body runs in the shell, so it stays scanned.
+    assert.ok(isAsk(pr(d, `gh pr create --title 'x' --body "run \`keel doctor\`"`)), "substitution in the body");
+  });
 
   const asks = [
     ["an extra upstream remote outside the list", (d) => git(d, "remote", "add", "upstream", "https://github.com/someone/app.git"), PR],

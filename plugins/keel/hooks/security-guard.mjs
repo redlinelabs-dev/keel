@@ -412,12 +412,34 @@ function scannableText(command) {
  *     built by command substitution really does execute
  */
 function stripMessagePayloads(cmd) {
-  const re =
-    /\b(?:git|gh)\b[^\n]*?\s(?:-m|--message|-b|--body|-t|--title|--body-file|-d|--description)(?:=|\s+)(['"])((?:(?!\1)[\s\S])*)\1/g;
-  return cmd.replace(re, (full, _q, payload) => {
-    if (!payload || /\$\(|`|\$\{/.test(payload)) return full; // substitution executes — keep it scannable
-    return full.replace(payload, " ");
-  });
+  // Every payload of the git/gh command, not only the first: `gh pr create
+  // --title '…' --body 'a; b'` must lose both, or the body's ; reads as a
+  // separator. Each git/gh command runs to its first unquoted ; & | or
+  // newline, so a flag of the next command is never mistaken for its own.
+  const anchor = /\b(?:git|gh)\b/g;
+  const flag = /(\s(?:-m|--message|-b|--body|-t|--title|--body-file|-d|--description)(?:=|\s+))(['"])((?:(?!\2)[\s\S])*)\2/g;
+  const blank = (full, pre, q, payload) =>
+    !payload || /\$\(|`|\$\{/.test(payload) ? full : `${pre}${q} ${q}`; // substitution executes — keep it scannable
+  let out = "";
+  let last = 0;
+  let m;
+  while ((m = anchor.exec(cmd))) {
+    let i = m.index;
+    let quote = null;
+    for (; i < cmd.length; i++) {
+      const c = cmd[i];
+      if (quote) {
+        if (c === quote) quote = null;
+        else if (c === "\\" && quote === '"') i++;
+      } else if (c === "'" || c === '"') quote = c;
+      else if (c === "\\") i++;
+      else if (c === ";" || c === "&" || c === "|" || c === "\n") break;
+    }
+    out += cmd.slice(last, m.index) + cmd.slice(m.index, i).replace(flag, blank);
+    last = i;
+    anchor.lastIndex = Math.max(i, m.index + 1);
+  }
+  return out + cmd.slice(last);
 }
 
 /** `FOO=bar BAZ=qux rm -rf /` must still match the rm rule. */
