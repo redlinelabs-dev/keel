@@ -194,6 +194,18 @@ test("the README describes environment dumps as redirected, by the section that 
   assert.match(readme, /`bash\.redirect`/);
 });
 
+// #37: a confirm in a chain is redirected to run alone. The docs name the
+// opt-out flag, so the name they give must be the one the shipped policy uses.
+test("the docs name the chain-split opt-out the shipped policy carries", () => {
+  const policy = readFileSync(join(root, "plugins", "keel", "policy", "security.json"), "utf8");
+  assert.match(policy, /"noChainSplit": true/);
+  for (const file of ["README.md", join("site", "src", "pages", "technical.astro")]) {
+    const text = readFileSync(join(root, file), "utf8");
+    assert.match(text, /noChainSplit/, file);
+    assert.match(text, /run alone|gated one alone/, file);
+  }
+});
+
 // #34 moved four confirms into bash.redirect. The README and both plain
 // mentions on the philosophy page said the guard asks before uploading a
 // credential file / sending private files; for these shapes it now steers.

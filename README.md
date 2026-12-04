@@ -147,6 +147,18 @@ and prints the `cp` that undoes it. Without that flag, or a yes at a terminal, d
 writes nothing. It reads only `bash.blocked` and `bash.redirect`; your other rules and keys
 are kept.
 
+When a `bash.confirm` rule matches a command that chains others with `&&`, `||`, `;` or a
+newline, the guard redirects instead of asking: the reason names the rule and tells the
+agent to run the other commands first and the gated one alone, so only that one waits for
+you. `git push && gh pr create` used to hold the push behind the PR's ask. Separators
+inside quotes, `$( )`, backticks, a comment, a heredoc body, a stripped commit message or
+PR title and body, or a compound command (a loop, `if`, `case`, a `{ }` group or a `( )`
+subshell) don't count, and neither do a pipe or a lone `&`, because the pipe is often the
+danger itself. A confirm rule with `"noChainSplit": true` always asks instead; the shipped
+rule for sourcing a secrets file and then sending an authenticated request has it, because
+the chain is the shape it catches. The split is logged as `redirected`, and `bash.allow`
+exempts a chained command like any other.
+
 Piping a script from `curl` or `wget` straight into `sh`, `bash`, `zsh`, `python` or
 `perl` is redirected too: download it to a file, read it, then run the file. This one
 moves the check rather than keeping it with you. You used to be asked, and those asks
