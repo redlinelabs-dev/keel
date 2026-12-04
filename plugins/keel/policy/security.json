@@ -5,7 +5,9 @@
     "policy in a separate tree.",
     "Patterns are JS regex strings, matched case-insensitively against the Bash",
     "command AFTER heredoc-data removal and env-prefix stripping.",
-    "Tiers: blocked = exit 2 (hard stop) | confirm = ask the user | alert = log and allow.",
+    "Tiers, checked in this order: blocked = exit 2 (hard stop) | redirect = exit 2",
+    "with a reason naming the safe rewrite, so the agent retries without the user |",
+    "confirm = ask the user | alert = log and allow. allow (overlay) beats all four.",
     "Path globs: `*` matches within one path segment, `**` crosses separators.",
     "Use `**` whenever the intent is 'this directory and everything under it' \u2014",
     "`~/.ssh/*` leaves ~/.ssh/keys/id_rsa unprotected.",
@@ -48,10 +50,16 @@
       {
         "pattern": "\\bwipefs\\b",
         "reason": "Wipes filesystem signatures from a device"
-      },
+      }
+    ],
+    "redirect": [
       {
         "pattern": "(?<=(?:^|[;&|(\\n`]|\\$\\(|\\bssh\\b[^\\n;&|]{0,200}\\s['\"])[ \\t]{0,16}(?:(?:sudo|command|exec|busybox|nohup|time)[ \\t]{1,16}(?:-\\S{1,32}[ \\t]{1,16}){0,8}){0,4})(?:(?:/usr)?(?:/local)?/s?bin/)?(?:printenv|env)\\s*(?:\\||>|$)",
-        "reason": "Looks like an environment dump: env or printenv where a command starts, right before |, > or the end of the command. Rewrite and retry: in a search pattern write [e]nv and print[e]nv (process\\.[e]nv, Bun\\.[e]nv, ls | grep -E 'tok|[e]nv'). To read one variable, name it: printf '%s\\n' \"$HOME\". To list variable names without values, in bash: compgen -e. Never dump the environment."
+        "reason": "Looks like an environment dump: env or printenv where a command starts, right before |, > or the end of the command. Rewrite and retry: to read one variable, name it: printf '%s\\n' \"$HOME\". To list variable names without values, in bash: compgen -e. In a search pattern write [e]nv and print[e]nv (process\\.[e]nv, Bun\\.[e]nv, ls | grep -E 'tok|[e]nv'). Never dump the environment."
+      },
+      {
+        "pattern": "(?<![\\w./~$\"'-])(?:printenv|env)\\s*(?:\\||>|$)|(?<=[\"'])(?<!(?:^|[;&|(\\n]|\\$\\()[ \\t]{0,16}(?:git[ \\t]{1,16})?(?:e?grep|fgrep|rg|ag|ack)\\b[^\\n;&|'\"]{0,200}(?<!\\\\)[\"'])(?:printenv|env)\\s*(?:\\||>|$)|(?<=[\"'])(?:printenv|env)(?:\\s*>|\\s*$|\\s+\\||\\|(?![^\\s|]))|(?<=(?:^|[;&|(`\\n{!]|\\$\\(|\\b(?:then|do|else|elif)\\b|\\b(?:sudo|doas|exec|command|nohup|time|timeout|nice|xargs|watch|eval|ssh|busybox)\\b[^\\n;&|]{0,64}?\\s)[ \\t]{0,16}['\"]?(?:/|~/|\\.\\.?/|\\$\\{?\\w{1,64}\\}?/)(?:[^\\s;&|<>'\"/]{0,64}/){0,16})(?:printenv|env)\\s*(?:\\||>|$)|(?<=\\bbin/)(?:printenv|env)\\s*(?:\\||>|$)",
+        "reason": "May dump the whole environment, including any secrets in it: env or printenv right before |, > or the end, behind a wrapper (ssh, timeout, docker exec, a { } group), from a path, or as an argument. Rewrite and retry: to read one variable, name it: printf '%s\\n' \"$HOME\", run on the far side of ssh or docker exec the same way. To list variable names without values, in bash: compgen -e. In a search pattern write [e]nv. If env here is a file or directory rather than the command, write it as ./env or env/. Never dump the environment."
       }
     ],
     "confirm": [
@@ -118,10 +126,6 @@
       {
         "pattern": "\\bdocker(?:\\s+-\\S+)*\\s+compose\\b(?=([^\\n]*\\bconfig\\b))\\1(?![^\\n]*--quiet)",
         "reason": "Renders resolved compose config, interpolating every secret from .env into the output"
-      },
-      {
-        "pattern": "(?<![\\w./~$\"'-])(?:printenv|env)\\s*(?:\\||>|$)|(?<=[\"'])(?<!(?:^|[;&|(\\n]|\\$\\()[ \\t]{0,16}(?:git[ \\t]{1,16})?(?:e?grep|fgrep|rg|ag|ack)\\b[^\\n;&|'\"]{0,200}(?<!\\\\)[\"'])(?:printenv|env)\\s*(?:\\||>|$)|(?<=[\"'])(?:printenv|env)(?:\\s*>|\\s*$|\\s+\\||\\|(?![^\\s|]))|(?<=(?:^|[;&|(`\\n{!]|\\$\\(|\\b(?:then|do|else|elif)\\b|\\b(?:sudo|doas|exec|command|nohup|time|timeout|nice|xargs|watch|eval|ssh|busybox)\\b[^\\n;&|]{0,64}?\\s)[ \\t]{0,16}['\"]?(?:/|~/|\\.\\.?/|\\$\\{?\\w{1,64}\\}?/)(?:[^\\s;&|<>'\"/]{0,64}/){0,16})(?:printenv|env)\\s*(?:\\||>|$)|(?<=\\bbin/)(?:printenv|env)\\s*(?:\\||>|$)",
-        "reason": "May dump the whole environment, including any secrets in it: env or printenv right before |, > or the end, behind a wrapper (ssh, timeout, docker exec, a { } group), from a path, or as an argument"
       },
       {
         "pattern": "(?:(?<=\\b(?:cat|tac|less|more|head|tail|bat|nl|grep|egrep|fgrep|rg|ag|awk|sed|sort|uniq|cut|base64|xxd|od|hexdump|strings|diff|dd|tee|paste|column|fold|rev|tr|show|log|blame|sops|perl|ruby|iconv|fmt|pr|expand|look|xargs|vim?|view|nano|emacs)\\b[^\\n;&|]{0,400}[\\s/'\"=:])|(?<=<\\s{0,8}(?:['\"]?[^\\s;&|<>]{0,400}/|['\"])?))\\.env(?:\\.(?!(?:example|sample|template|dist)\\b)[\\w-]+)?(?=$|[\\s;&|>)'\"])",

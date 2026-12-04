@@ -93,7 +93,8 @@ describe("keel log read-back", () => {
     );
     writeFileSync(
       join(dir, "security-2026-07-testbox.jsonl"),
-      JSON.stringify({ ts: now, verdict: "confirm", reason: "write to protected path", tool: "Write", subject: "/x/.ssh/config", session: "s1" }) + "\n",
+      JSON.stringify({ ts: now, verdict: "confirm", reason: "write to protected path", tool: "Write", subject: "/x/.ssh/config", session: "s1" }) + "\n" +
+      JSON.stringify({ ts: now, verdict: "redirected", reason: "Looks like an environment dump", tool: "Bash", subject: "env", session: "s1" }) + "\n",
     );
     const r = spawnSync(process.execPath, [KEEL, "log", "--days", "1", "--json"], {
       encoding: "utf-8",

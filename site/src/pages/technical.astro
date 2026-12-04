@@ -40,6 +40,13 @@ import Base from "../layouts/Base.astro";
             <li><strong>Text versus code.</strong> A Dockerfile in a heredoc that mentions
             <code>rm -rf</code> is text. The same text piped into <code>bash</code> is code,
             and the guard tells them apart.</li>
+            <li><strong>Redirects.</strong> Rules in <code>bash.redirect</code> refuse a
+            command with exit 2 and a reason naming its safe form, so the agent retries
+            without you. They run after the blocks and before the asks, and the log
+            records them as <code>redirected</code>. The shipped ones include environment
+            dumps (<code>env</code> or <code>printenv</code> before <code>|</code>,
+            <code>&gt;</code> or the end): name the variable, write <code>[e]nv</code> in a
+            search, or <code>compgen -e</code> for names.</li>
             <li><strong>Fails closed.</strong> If the policy is broken, every mutating tool
             (Bash, Edit, Write) is blocked. Reads stay open.</li>
             <li><strong>Your policy wins.</strong> <code>~/.config/keel/policy.json</code>
