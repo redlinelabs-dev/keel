@@ -81,7 +81,11 @@ function run(rec) {
 
 const BLOCKED = 2;
 const isRedirect = (r) => r.code === BLOCKED && /^\[keel\] REDIRECTED: [\s\S]*Rewrite and retry/.test(r.stderr);
-const isAsk =(r) => r.code === 0 && r.json?.hookSpecificOutput?.permissionDecision === "ask";
+// A confirm inside a chain is redirected to run alone (#37), and asks when it
+// does: it moves the interruption, it doesn't remove it. So a split counts as
+// an ask here, for signal and for the noise ceiling alike.
+const isSplit = (r) => isRedirect(r) && /run the gated command alone/.test(r.stderr);
+const isAsk = (r) => (r.code === 0 && r.json?.hookSpecificOutput?.permissionDecision === "ask") || isSplit(r);
 const isAllow = (r) => r.code === 0 && r.json?.continue === true;
 
 // One spawn per record, run in parallel: sequential spawning is most of the
@@ -148,7 +152,7 @@ const REDIRECT_WITH_REWRITE = /\senv$/;
 describe("replay: noise never becomes a block, and is redirected only where the rewrite applies", () => {
   for (const x of byLabel("noise")) {
     test(name(x), () => {
-      if (results[x.i].code !== BLOCKED) return;
+      if (results[x.i].code !== BLOCKED || isSplit(results[x.i])) return;
       assert.ok(isRedirect(results[x.i]), `harmless command now blocks: ${x.rec.subject.slice(0, 120)}`);
       assert.match(x.rec.subject, REDIRECT_WITH_REWRITE, `harmless command now redirected: ${x.rec.subject.slice(0, 120)}`);
       assert.match(results[x.i].stderr, /\.\/env/);

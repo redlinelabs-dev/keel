@@ -47,6 +47,13 @@ import Base from "../layouts/Base.astro";
             dumps (<code>env</code> or <code>printenv</code> before <code>|</code>,
             <code>&gt;</code> or the end): name the variable, write <code>[e]nv</code> in a
             search, or <code>compgen -e</code> for names.</li>
+            <li><strong>Chains split.</strong> A command that would prompt, chained to
+            others with <code>&amp;&amp;</code>, <code>||</code>, <code>;</code> or a
+            newline, is redirected to run alone, so the prompt holds back only it. Pipes,
+            a lone <code>&amp;</code>, quoted text and compound commands (loops,
+            <code>if</code>, <code>{ }</code>, <code>( )</code>) don't split. A confirm
+            rule marked <code>noChainSplit</code> always prompts; the shipped
+            source-a-secrets-file-then-send rule is.</li>
             <li><strong>Fails closed.</strong> If the policy is broken, every mutating tool
             (Bash, Edit, Write) is blocked. Reads stay open.</li>
             <li><strong>Your policy wins.</strong> <code>~/.config/keel/policy.json</code>
