@@ -72,6 +72,10 @@
       {
         "pattern": "\\b(?:curl|wget)\\b[^|]*\\|\\s*(?:sudo\\s+)?perl\\b(?!(?:\\s+-[a-z]+)*\\s+-[a-z]*e|(?:\\s+-[a-z]+)*\\s+[^\\s\\-;&|)])",
         "reason": "Pipes a downloaded script straight into perl, which runs it unread. Rewrite and retry: download it to a file in the scratchpad (curl -fsSL -o \"$DIR/install.pl\" <url>), read it, then run the file (perl \"$DIR/install.pl\"). To filter downloaded data rather than run it, give the program inline: perl -ne '...'. If the script does something you did not expect, stop and tell the user instead of running it."
+      },
+      {
+        "pattern": "(?:^|[\\n;&|({`]|\\b(?:do|then|else|xargs|sudo|exec)(?:\\s+-\\S+)*\\s)\\s*rm\\s+(?:-{1,2}[a-z][\\w-]*\\s+)*(?:-[a-z]*[rf][a-z]*|--recursive|--force)\\b[^\\n;&|]*\\$(?:[a-z_]|\\{[a-z_]\\w*\\})",
+        "reason": "rm -r/-f on a path built from a variable that could be empty, which widens the delete: rm -rf \"$DIR/x\" with DIR empty removes /x. Rewrite and retry with each variable guarded as \"${VAR:?}\" (rm -rf \"${DIR:?}/x\"), so an empty one stops the command, or with a literal path."
       }
     ],
     "confirm": [

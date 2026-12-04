@@ -47,6 +47,11 @@ import Base from "../layouts/Base.astro";
             dumps (<code>env</code> or <code>printenv</code> before <code>|</code>,
             <code>&gt;</code> or the end): name the variable, write <code>[e]nv</code> in a
             search, or <code>compgen -e</code> for names.</li>
+            <li><strong>Unguarded variable deletes.</strong> A redirect, too:
+            <code>rm -r</code> or <code>rm -f</code> where a command starts, on a path with
+            <code>$NAME</code> or <code>$&#123;NAME&#125;</code> in it, is refused with the rewrite
+            <code>"$&#123;VAR:?&#125;"</code> or a literal path, since an empty variable widens the
+            delete. <code>rm -rf $HOME</code> still hits the catastrophe block first.</li>
             <li><strong>Fetched scripts are read before they run.</strong> A
             <code>curl</code> or <code>wget</code> piped into <code>sh</code>,
             <code>bash</code>, <code>zsh</code>, <code>python</code> or <code>perl</code>

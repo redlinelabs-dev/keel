@@ -86,6 +86,75 @@ describe("blocked: irreversible catastrophe", () => {
 });
 
 /**
+ * rm -r/-f on a path built from a variable (#36). An empty variable turns
+ * `rm -rf "$DIR/x"` into `rm -rf /x`, so the guard refuses it and names the
+ * rewrite: guard each variable as "${VAR:?}", or use a literal path. It began
+ * as an overlay block on one machine (2026-11-14) that fired 202 times in
+ * November with nobody asked. No shipped rule refused this before; it replaces
+ * no confirm. The catastrophe rules run first and keep their own reason.
+ */
+describe("redirect: rm -r/-f on a path built from a variable", () => {
+  const redirects = [
+    ["rm -rf $DIR", "rm -rf $DIR"],
+    ["rm -r on a quoted variable path", 'rm -r "$DIR/x"'],
+    ["rm -f on a braced variable", "rm -f ${X}"],
+    ["split flags", "rm -r -f $OUT/build"],
+    ["long flags", "rm --recursive --force $DIR"],
+    ["after &&", "cd /tmp && rm -rf $DIR"],
+    ["after ;", "true; rm -rf $DIR"],
+    ["after |", "printf x | rm -f $X"],
+    ["after do", "for d in a b; do rm -rf $d; done"],
+    ["after then", 'if true; then rm -r "$D"; fi'],
+    ["after xargs", "printf x | xargs rm -rf $P"],
+    ["after xargs with flags", "printf x | xargs -0 rm -rf $P"],
+    ["after sudo", "sudo rm -rf $DIR"],
+    ["one guarded variable, one not", 'rm -rf "${DIR:?}/$SUB"'],
+  ];
+  for (const [name, cmd] of redirects) {
+    test(`redirects: ${name}`, () => {
+      const r = logged(cmd);
+      assert.ok(isRedirect(r), `should redirect: ${cmd}\n${r.stderr}${JSON.stringify(r.verdicts)}`);
+      assert.match(r.stderr, /Rewrite and retry/);
+      assert.match(r.stderr, /"\$\{VAR:\?\}"/, "the reason names the guarded form");
+      assert.match(r.stderr, /literal path/);
+    });
+  }
+
+  const passes = [
+    ["a guarded variable", 'rm -rf "${DIR:?}"'],
+    ["a guarded variable with a suffix", 'rm -rf "${DIR:?}/build"'],
+    ["a guarded variable after --", 'rm -rf -- "${T:?}"'],
+    ["a literal relative path", "rm -rf build/"],
+    ["a literal absolute path", "rm -rf /tmp/keel-scratch"],
+    ["rm without -r or -f", "rm $F"],
+    ["rm -i", "rm -i $F"],
+    ["rm as an argument to echo", "echo rm -rf $X"],
+    ["git rm", "git rm -r --cached $F"],
+  ];
+  for (const [name, cmd] of passes) {
+    test(`passes: ${name}`, () => {
+      const r = logged(cmd);
+      assert.ok(isAllow(r), `should pass: ${cmd}\n${r.stderr}${JSON.stringify(r.verdicts)}`);
+    });
+  }
+
+  // The README names these as shapes the rule doesn't reach; pinned so the
+  // claim fails here first if the pattern widens or narrows.
+  for (const cmd of ["rm -rf $1", 'rm -rf "$@"', "rm -rf $(mktemp -d)", 'rm -rf "${DIR:-build}"']) {
+    test(`documented gap, passes: ${cmd}`, () => assert.ok(isAllow(logged(cmd)), cmd));
+  }
+
+  // Both rules can match $HOME; the block runs first and must keep its reason.
+  for (const cmd of ["rm -rf ~", "rm -rf $HOME", "rm -rf ${HOME}"]) {
+    test(`the catastrophe rule still wins: ${cmd}`, () => {
+      const r = logged(cmd);
+      assert.match(r.stderr, /^\[keel\] BLOCKED: Recursive delete of filesystem root or home directory/);
+      assert.deepEqual(r.verdicts, ["blocked"]);
+    });
+  }
+});
+
+/**
  * A file-editing command whose text trips an ask rule keeps its ask. Pointing
  * the agent at Edit/Write instead was tried and dropped in review: Edit and
  * Write meet only the path rules, so the hint would carry the same payload
