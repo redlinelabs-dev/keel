@@ -83,8 +83,7 @@ break your workflow is a guard you'll eventually disable.
 
 Blocks irreversible catastrophe — recursive deletes of the filesystem root or a
 system directory, `mkfs`, raw writes to block devices, fork bombs — and asks before
-exfiltration-shaped commands: piping a remote script into a shell, uploading a
-credential file over HTTP, copying an ssh key to a remote host, force pushes,
+exfiltration-shaped commands: uploading a credential file over HTTP, copying an ssh key to a remote host, force pushes,
 publishing local content to a gist.
 
 An environment dump is redirected instead of asked about: the guard refuses the command
@@ -108,6 +107,13 @@ Both are pattern checks on the command text, so some shapes reach neither (`"env
 before `bash.confirm`. A redirect exits like a block, with `REDIRECTED` and the reason on
 stderr, and the guard's log records the verdict `redirected`. Your overlay can add
 redirects of its own, each a `pattern` and a `reason` that names the safe form.
+
+Piping a script from `curl` or `wget` straight into `sh`, `bash`, `zsh`, `python` or
+`perl` is redirected too: download it to a file, read it, then run the file. This one
+moves the check rather than keeping it with you. You used to be asked, and those asks
+were mostly approved unread; now the agent reads the script, and nothing guards running
+the downloaded file. Shapes that read the download as data pass (`python3 -c`,
+`python3 -m`, `perl -e`, `bash -c`, or a script file named as an argument).
 
 Printing a `.env` or `.env.<suffix>` file with a reader such as `cat`, `grep` or `less`
 asks; templates (`.env.example`, `.sample`, `.template`, `.dist`) pass. The ask is skipped
