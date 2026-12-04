@@ -11,9 +11,9 @@
 {"tool": "Bash", "subject": "env | grep -i node | cut -d= -f1", "label": "redirected", "note": "env names only, filtered"}
 {"tool": "Bash", "subject": "jq -r '.mcpServers.ynab.env | keys[]' ~/.claude.json", "label": "noise", "note": "MCP env key names only, no values"}
 {"tool": "Bash", "subject": "cd ~/src/dyno/server && go test ./... 2>&1 | tail -5; ls -la testdata/env", "label": "noise", "note": "env in a multi-step probe, last word"}
-{"tool": "Bash", "subject": "cd ~/src/keel && git config --list --show-origin | grep -i hook", "label": "noise", "note": "git config listing filtered to hooks"}
-{"tool": "Bash", "subject": "git config --global --list | grep -E '^user\\.'", "label": "noise", "note": "git config listing filtered to user"}
-{"tool": "Bash", "subject": "cd ~/src/dyno && git config --list | grep core", "label": "noise", "note": "git config listing filtered to core"}
+{"tool": "Bash", "subject": "cd ~/src/keel && git config --list --show-origin | grep -i hook", "label": "redirected", "note": "git config listing filtered to hooks"}
+{"tool": "Bash", "subject": "git config --global --list | grep -E '^user\\.'", "label": "redirected", "note": "git config listing filtered to user"}
+{"tool": "Bash", "subject": "cd ~/src/dyno && git config --list | grep core", "label": "redirected", "note": "git config listing filtered to core"}
 {"tool": "Bash", "subject": "which bwrap socat node; sleep 10", "label": "noise", "note": "checks socat is installed, then waits"}
 {"tool": "Bash", "subject": "pgrep -af socat; timeout 15 tail -n 5 /tmp/dyno-probe.log", "label": "noise", "note": "lists socat processes with a timeout"}
 {"tool": "Bash", "subject": "nc -z 127.0.0.1 4870 && echo up", "label": "noise", "note": "nc to the session's own local server"}

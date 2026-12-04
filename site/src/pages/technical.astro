@@ -34,8 +34,9 @@ import Base from "../layouts/Base.astro";
         <div class="spec">
           <h3 id="guard">security guard</h3>
           <p>A <code>PreToolUse</code> hook. It blocks commands that do irreversible damage,
-          and it returns the documented <code>permissionDecision: "ask"</code> before
-          commands shaped like exfiltration.</p>
+          redirects some risky shell commands to a safe form, and returns the documented
+          <code>permissionDecision: "ask"</code> before the other commands it matches as
+          exfiltration.</p>
           <ul>
             <li><strong>Text versus code.</strong> A Dockerfile in a heredoc that mentions
             <code>rm -rf</code> is text. The same text piped into <code>bash</code> is code,
@@ -52,6 +53,16 @@ import Base from "../layouts/Base.astro";
             <code>$NAME</code> or <code>$&#123;NAME&#125;</code> in it, is refused with the rewrite
             <code>"$&#123;VAR:?&#125;"</code> or a literal path, since an empty variable widens the
             delete. <code>rm -rf $HOME</code> still hits the catastrophe block first.</li>
+            <li><strong>Sends and dumps with a safe form.</strong> Four more shell-command
+            rules, once asks, redirect. <code>curl</code> or <code>wget</code> sending data
+            with a secret-sounding word later on the line: curl alone on its own line, retried
+            in a shell loop, not <code>--retry-delay</code>. A local file uploaded over HTTP:
+            the body inline, or the Edit or Write tool for text that mentions curl.
+            <code>docker compose config</code>: <code>--quiet</code> or
+            <code>--services</code>. <code>git config --list</code>:
+            <code>git config --get &lt;key&gt;</code>. When the data really is a credential,
+            the reason tells the agent to stop and ask you; that part is instruction text,
+            not enforcement.</li>
             <li><strong>Fetched scripts are read before they run.</strong> A
             <code>curl</code> or <code>wget</code> piped into <code>sh</code>,
             <code>bash</code>, <code>zsh</code>, <code>python</code> or <code>perl</code>
