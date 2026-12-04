@@ -2008,7 +2008,12 @@ function shippedRedirectExamples() {
     const shipped = JSON.parse(readFileSync(join(POLICY_DIR, "security.json"), "utf-8")).bash.redirect;
     const { examples } = JSON.parse(readFileSync(join(POLICY_DIR, "redirect-examples.json"), "utf-8"));
     return examples
-      .map((e) => ({ name: e.reason, commands: e.commands, shipped: shipped.find((r) => r.reason.startsWith(e.reason)) }))
+      .map((e) => ({
+        name: e.reason,
+        commands: e.commands,
+        passes: Array.isArray(e.passes) ? e.passes : [],
+        shipped: shipped.find((r) => r.reason.startsWith(e.reason)),
+      }))
       .filter((e) => e.shipped && e.commands?.length);
   } catch {
     return null;
@@ -2030,7 +2035,12 @@ function redundantOverlayRules(overlay, shipped) {
         return; // the guard fails closed on it; not this check's finding
       }
       const by = shipped.find((s) => s.commands.every((cmd) => re.test(cmd)));
-      if (by) found.push({ section, index, reason: String(rule.reason ?? rule.pattern), by: by.name });
+      // What removing it loosens: the shipped rule's rewrites and passes
+      // that this rule catches today.
+      if (by) {
+        const loosens = by.passes.filter((cmd) => re.test(cmd));
+        found.push({ section, index, reason: String(rule.reason ?? rule.pattern), by: by.name, loosens });
+      }
     });
   }
   return found;
@@ -2068,6 +2078,9 @@ async function overlayRedundancyCheck(flags) {
   for (const f of found) {
     console.log(`      bash.${f.section}: ${short(f.reason.replace(/\s+/g, " "))}`);
     console.log(`        ${c.dim(`covered by: ${f.by}`)}`);
+    for (const cmd of f.loosens) {
+      console.log(`        ${c.yellow(`also catches \`${cmd}\`, which the shipped rule lets through`)}`);
+    }
   }
   console.log(`      ${c.dim("an overlay block runs before every redirect, so a copy coarser than the shipped pattern")}`);
   console.log(`      ${c.dim("keeps catching commands the shipped rule lets through; judged by sample commands, so read each")}`);

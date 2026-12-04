@@ -145,7 +145,9 @@ copies, `keel doctor` names each copy by its reason. An overlay block runs befor
 redirect, so a copy coarser than the shipped pattern keeps catching what the shipped rule
 lets through. A rule counts as a copy when its pattern catches every sample command
 listed for one shipped redirect in `policy/redirect-examples.json`; that is a sample, not
-a proof, so a broader rule (all of `curl`) is named too. `keel doctor --clean-overlay yes`
+a proof, so a broader rule (all of `curl`) is named too. The same file lists each shipped
+redirect's rewrites and near misses that pass; doctor runs a named rule against those as
+well and says which it catches, since removing it lets them through. `keel doctor --clean-overlay yes`
 removes the named rules after copying the overlay to `policy.json.keel-backup-<date>-<time>`,
 and prints the `cp` that undoes it. Without that flag, or a yes at a terminal, doctor
 writes nothing. It reads only `bash.blocked` and `bash.redirect`; your other rules and keys

@@ -920,8 +920,39 @@ describe("doctor flags overlay rules a shipped redirect makes redundant", () => 
         assert.equal(r.status, 2, `${command}: ${r.stdout}${r.stderr}`);
         assert.ok(r.stderr.startsWith(`[keel] REDIRECTED: ${e.reason}`), `${command} -> ${r.stderr.split("\n")[0]}`);
       }
+      // The rewrites and passes doctor tests a flagged rule against must
+      // really pass the guard, or "which the shipped rule lets through" lies.
+      assert.ok(e.passes?.length > 0, `no passes listed: ${e.reason}`);
+      for (const command of e.passes) {
+        const r = spawnSync(process.execPath, [GUARD], {
+          input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
+          encoding: "utf-8",
+          env: { ...process.env, KEEL_ACTIVITY_DIR: act, KEEL_POLICY_FILE: "/nonexistent/keel/policy.json" },
+        });
+        assert.equal(r.status, 0, `should pass: ${command}: ${r.stderr}`);
+        assert.equal(JSON.parse(r.stdout).continue, true, `should pass: ${command}: ${r.stdout}`);
+      }
     }
     rmSync(act, { recursive: true, force: true });
+  });
+
+  test("a flagged rule broader than the shipped one names what removing it loosens", () => {
+    const r = withOverlay({ bash: { blocked: NOVEMBER } });
+    // November's env rule catches env as a word before |, which the shipped
+    // rules let through inside a grep pattern.
+    assert.match(r.stdout, /also catches `grep -E "env\|hook" src`, which the shipped rule lets through/);
+    // November's exfil rule reads -to in a URL slug as -T.
+    assert.match(r.stdout, /also catches `curl -s https:\/\/example\.com\/posts\/how-to-rotate-a-token -o p\.html`/);
+    r.done();
+  });
+
+  test("an exact copy of the shipped pattern names nothing it loosens", () => {
+    const shipped = JSON.parse(readFileSync(POLICY, "utf-8")).bash.redirect;
+    const rm = shipped.find((s) => s.reason.startsWith("rm -r/-f on a path"));
+    const r = withOverlay({ bash: { blocked: [{ pattern: rm.pattern, reason: "my copy of the rm rule" }] } });
+    assert.match(r.stdout, /1 rule\(s\) in your policy overlay/);
+    assert.doesNotMatch(r.stdout, /also catches/);
+    r.done();
   });
 
   test("the four November rules are flagged, rule by rule, and nothing is written", () => {
