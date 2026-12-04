@@ -58,6 +58,15 @@ import Base from "../layouts/Base.astro";
             <code>git config --get &lt;key&gt;</code>. When the data really is a credential,
             the reason tells the agent to stop and ask you; that part is instruction text,
             not enforcement.</li>
+            <li><strong>Fetched scripts are read before they run.</strong> A
+            <code>curl</code> or <code>wget</code> piped into <code>sh</code>,
+            <code>bash</code>, <code>zsh</code>, <code>python</code> or <code>perl</code>
+            is redirected: download it to a file, read it, then run the file. This moves
+            the check from you to the agent. You used to be asked, and those asks went
+            through unread. The agent reads the script now, and nothing guards running the
+            downloaded file. Inline programs that read the download as data
+            (<code>python3 -c</code>, <code>-m</code>, <code>perl -e</code>,
+            <code>bash -c</code>) pass.</li>
             <li><strong>Fails closed.</strong> If the policy is broken, every mutating tool
             (Bash, Edit, Write) is blocked. Reads stay open.</li>
             <li><strong>Your policy wins.</strong> <code>~/.config/keel/policy.json</code>

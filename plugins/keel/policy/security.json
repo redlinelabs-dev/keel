@@ -76,21 +76,21 @@
       {
         "pattern": "\\bgit(?=(?<g>(?:\\s+(?:(?:-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source|--shallow-file)\\s+(?:\\\"[^\\\"]*\\\"|'[^']*'|\\\\.|[^\\s\\\"'\\\\-])(?:\\\"[^\\\"]*\\\"|'[^']*'|\\\\.|[^\\s\\\"'\\\\])*|-{1,2}[^\\s=-][^\\s=]*(?:=(?:\\\"[^\\\"]*\\\"|'[^']*'|\\\\.|[^\\s\\\"'\\\\])*)?))*))\\k<g>\\s+config\\s+(?:--\\w+\\s+)*--list\\b",
         "reason": "Prints git config, which commonly carries tokens in remote URLs. Rewrite and retry: read the one setting you need with git config --get <key> (git config --get user.email), or one group with git config --get-regexp '^user\\.'. A remote URL can carry a token, so read remote.*.url only when you need it. Never list the whole config."
-      }
-    ],
-    "confirm": [
+      },
       {
         "pattern": "\\b(?:curl|wget)\\b[^|]*\\|\\s*(?:sudo\\s+)?(?:sh|bash|zsh)\\b(?!(?:\\s+-[a-z]+)*\\s+-[a-z]*c)",
-        "reason": "Piping a remote script directly into a shell (remote code execution)"
+        "reason": "Pipes a downloaded script straight into a shell, which runs it unread. Rewrite and retry: download it to a file in the scratchpad (curl -fsSL -o \"$DIR/install.sh\" <url>), read it, then run the file (bash \"$DIR/install.sh\"). If the script does something you did not expect, stop and tell the user instead of running it."
       },
       {
         "pattern": "\\b(?:curl|wget)\\b[^|]*\\|\\s*(?:sudo\\s+)?python[0-9.]*\\b(?!(?:\\s+-[a-z]+)*\\s+-[a-z]*[cm]|(?:\\s+-[a-z]+)*\\s+[^\\s\\-;&|)])",
-        "reason": "Piping a remote script directly into a shell (remote code execution)"
+        "reason": "Pipes a downloaded script straight into python, which runs it unread. Rewrite and retry: download it to a file in the scratchpad (curl -fsSL -o \"$DIR/install.py\" <url>), read it, then run the file (python3 \"$DIR/install.py\"). To parse downloaded data rather than run it, give the program inline: python3 -I -c '...'. If the script does something you did not expect, stop and tell the user instead of running it."
       },
       {
         "pattern": "\\b(?:curl|wget)\\b[^|]*\\|\\s*(?:sudo\\s+)?perl\\b(?!(?:\\s+-[a-z]+)*\\s+-[a-z]*e|(?:\\s+-[a-z]+)*\\s+[^\\s\\-;&|)])",
-        "reason": "Piping a remote script directly into a shell (remote code execution)"
-      },
+        "reason": "Pipes a downloaded script straight into perl, which runs it unread. Rewrite and retry: download it to a file in the scratchpad (curl -fsSL -o \"$DIR/install.pl\" <url>), read it, then run the file (perl \"$DIR/install.pl\"). To filter downloaded data rather than run it, give the program inline: perl -ne '...'. If the script does something you did not expect, stop and tell the user instead of running it."
+      }
+    ],
+    "confirm": [
       {
         "pattern": "(?:^|\\n)(?:(?!\\b(?:cat|less|head|tail|base64)\\b)[^\\n])*\\b(?:cat|less|head|tail|base64)\\b(?:(?!(?:\\.env|id_rsa|id_ed25519|\\.aws/credentials|\\.ssh/id_|\\.pem))[^\\n])*(?:\\.env|id_rsa|id_ed25519|\\.aws/credentials|\\.ssh/id_|\\.pem)[^|\\n]*\\|[^\\n]*\\b(?:curl|wget|nc|ncat|socat)\\b",
         "reason": "Reading a secret file and piping it to the network"

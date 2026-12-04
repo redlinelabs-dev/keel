@@ -207,6 +207,20 @@ test("the docs describe the HTTP upload, compose and git config rules as redirec
   assert.match(technical, /git config --get &lt;key&gt;/);
 });
 
+// #35 made piping a fetched script into an interpreter a redirect. The README
+// listed it among the asks. ADR-0006: this redirect moves the check to the
+// agent rather than keeping it, so the docs must not say it keeps the same
+// protection, and must say what is left unguarded.
+test("the fetched-script redirect is described with its trade-off, not as an ask", () => {
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  const page = readFileSync(join(pagesDir, "technical.astro"), "utf8");
+  assert.doesNotMatch(readme, /asks before[^.]*piping a remote script/i);
+  for (const [file, text] of [["README.md", readme], ["technical.astro", page]]) {
+    assert.match(text, /download it to a file, read it, then run the file/i, file);
+    assert.match(text, /nothing guards running\s+the\s+downloaded file/i, file);
+  }
+});
+
 // The re-audit found "v0.4" alive on the site while everything else said 0.5 —
 // the version test checked the README and manifests but not the pages. Same
 // disease, wider net, again.
