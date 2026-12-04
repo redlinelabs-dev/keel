@@ -154,9 +154,10 @@ newline, the guard redirects instead of asking: the reason names the rule and te
 agent to run the other commands first and the gated one alone, so only that one waits for
 you. `git push && gh pr create` used to hold the push behind the PR's ask. Separators
 inside quotes, `$( )`, backticks, a comment, a heredoc body, a stripped commit message or
-PR title and body, or a compound command (a loop, `if`, `case`, a `{ }` group or a `( )`
-subshell) don't count, and neither do a pipe or a lone `&`, because the pipe is often the
-danger itself. A confirm rule with `"noChainSplit": true` always confirms instead. Eight
+PR title and body, or a loop, `if` or `case` don't count, and neither do a pipe or a lone
+`&`, because the pipe is often the danger itself. Separators inside a `( )` subshell or a
+`{ }` group do count, unless they also sit inside a loop, `if` or `case`:
+`(git push && gh pr create)` would stall the same way, and its parts can run alone. A confirm rule with `"noChainSplit": true` always confirms instead. Eight
 shipped rules have it, because their terms can sit in separate chained commands, so no
 piece of a split would match: sourcing a secrets file and then sending an authenticated
 request (the chain is the shape it catches), reading an MCP server's credentials, sending

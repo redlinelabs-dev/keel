@@ -560,6 +560,14 @@ describe("chain split: a confirm inside a chain is redirected to run alone", () 
     ["a chain after a heredoc to a file", "cat > notes.txt <<'EOF'\nhello\nEOF\nchmod 777 notes.txt"],
     ["a chain after a loop", "for d in a b; do mkdir $d; done; chmod 777 a"],
     ["a chain after a subshell", "(cd out && make); chmod 777 out"],
+    // A top-level ( ) or { } whose body is a plain sequence is no protection:
+    // both reproduce the 2026-12-03 stall, and the agent can run the parts.
+    ["a ( ) subshell around push and PR", `(git push -u origin HEAD && ${PR})`],
+    ["a { } group around push and PR", `{ git push -u origin HEAD; ${PR}; }`],
+    ["a { } group", "{ cd out; chmod 777 .; }"],
+    ["a ( ) subshell", "(cd out && chmod 777 .)"],
+    ["a group inside a subshell", "( { mkdir -p out; chmod 777 out; } )"],
+    ["a group then a loop", "{ mkdir -p out; chmod 777 out; }; for d in a; do echo $d; done"],
   ];
   for (const [name, cmd] of splits) {
     test(`${name} splits`, () => assert.ok(isSplit(logged(cmd, NONE)), cmd));
@@ -580,8 +588,11 @@ describe("chain split: a confirm inside a chain is redirected to run alone", () 
     ["a loop, one compound command", "for d in a b; do chmod 777 $d; done"],
     ["an if", "if [ -d out ]; then chmod 777 out; fi"],
     ["a case, whose pattern ) closes nothing", "case $x in a) chmod 777 out;; esac"],
-    ["a { } group", "{ cd out; chmod 777 .; }"],
-    ["a ( ) subshell", "(cd out && chmod 777 .)"],
+    ["a { } group with one command", "{ chmod 777 out; }"],
+    ["a ( ) subshell with one command", "(chmod 777 out)"],
+    ["a loop inside a subshell", "(for d in a b; do chmod 777 $d; done)"],
+    ["an if inside a group", "{ if [ -d out ]; then chmod 777 out; fi; }"],
+    ["a group inside a loop", "for d in a b; do { cd $d; chmod 777 .; }; done"],
   ];
   for (const [name, cmd] of asks) {
     test(`does not split: ${name}`, () => {

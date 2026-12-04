@@ -51,8 +51,9 @@ import Base from "../layouts/Base.astro";
             <li><strong>Chains split.</strong> A command that would prompt, chained to
             others with <code>&amp;&amp;</code>, <code>||</code>, <code>;</code> or a
             newline, is redirected to run alone, so the prompt holds back only it. Pipes,
-            a lone <code>&amp;</code>, quoted text and compound commands (loops,
-            <code>if</code>, <code>{ }</code>, <code>( )</code>) don't split. A confirm
+            a lone <code>&amp;</code>, quoted text, loops, <code>if</code> and
+            <code>case</code> don't split. A <code>( )</code> subshell or
+            <code>{ }</code> group whose body is a plain sequence does. A confirm
             rule marked <code>noChainSplit</code> always confirms. Eight shipped rules
             are, because their terms can sit in separate chained commands: the
             source-a-secrets-file-then-send rule, the MCP credentials read, the

@@ -448,11 +448,14 @@ function unwrapInterpreters(cmd) {
  *
  * A sequence operator is `&&`, `||`, `;` or a newline, counted only between
  * two commands: outside single and double quotes, `$( )` and backticks, `#`
- * comments, line continuations, heredoc bodies and compound commands (a
- * loop, an if, a case, a `{ }` group or a `( )` subshell, which are one
- * command the agent can't run in parts), and not as a trailing `;` or newline. Pipes and a lone `&` don't count, because the pipe is often
- * the danger a rule exists to catch, and splitting there would break the
- * shape. A misread here costs a redirect or a confirm, never an allow.
+ * comments, line continuations, heredoc bodies, and loops, ifs and cases
+ * (one command the agent can't run in parts), and not as a trailing `;` or
+ * newline. A `( )` subshell or `{ }` group whose separators sit outside any
+ * loop, if or case does split: `(git push && gh pr create)` reproduced the
+ * 2026-12-03 stall, and its parts run alone. Pipes and a lone `&` don't
+ * count, because the pipe is often the danger a rule exists to catch, and
+ * splitting there would break the shape. A misread here costs a redirect or
+ * a confirm, never an allow.
  */
 function chainsCommands(cmd) {
   const end = (j) => (j < 0 ? cmd.length : j);
@@ -512,36 +515,44 @@ function chainsCommands(cmd) {
           i = m.index + m[0].length - 1;
         }
       } else if (c !== ";") i++;
-      if (content && nest.length === 0) split = true;
+      // Inside ( ) and { } groups a separator still splits; inside a loop,
+      // an if or a case it doesn't.
+      if (content && !nest.includes("word")) split = true;
       content = false;
       continue;
     }
     // A word, quoted string, substitution or operator: part of a command.
+    // Only a command's first word can open or close a compound command;
+    // sticky, so a long command isn't copied once per character.
+    const wordy = !dquote && /[^\s'"`\\$]/.test(c);
+    let word = "";
+    if (wordy && !content) {
+      WORD.lastIndex = i;
+      word = WORD.exec(cmd)[0];
+    }
+    const top = nest[nest.length - 1];
+    // A `)` closes only a `(`, so a case pattern's `)` closes nothing. A
+    // separator just before a group's close ends its last command, so it
+    // doesn't split.
+    if (wordy && ((c === ")" && top === "(") || (!content &&
+        ((top === "{" && word === "}") || (top === "word" && COMPOUND_CLOSE.test(word)))))) {
+      nest.pop();
+      i += c === ")" ? 0 : word.length - 1;
+      content = true;
+      split = false;
+      continue;
+    }
     if (split) return true;
-    if (!dquote && /[^\s'"`\\$]/.test(c)) {
-      // Separators inside a compound command (a loop, an if, a { } group or a
-      // ( ) subshell) belong to that one command, so they don't split it.
-      // Only a command's first word can open or close one; sticky, so a long
-      // command isn't copied once per character.
-      let word = "";
-      if (!content) {
-        WORD.lastIndex = i;
-        word = WORD.exec(cmd)[0];
-      }
-      // A `)` closes only a `(`, so a case pattern's `)` closes nothing.
-      const top = nest[nest.length - 1];
-      if (c === "(" || (!content && COMPOUND_OPEN.test(word))) {
-        nest.push(c === "(" ? "(" : "word");
-        i += c === "(" ? 0 : word.length - 1;
-        content = false;
-        continue;
-      }
-      if ((c === ")" && top === "(") || (!content && top === "word" && COMPOUND_CLOSE.test(word))) {
-        nest.pop();
-        i += c === ")" ? 0 : word.length - 1;
-        content = true;
-        continue;
-      }
+    if (wordy && (c === "(" || (!content && COMPOUND_OPEN.test(word)))) {
+      nest.push(c === "(" ? "(" : word === "{" ? "{" : "word");
+      i += c === "(" ? 0 : word.length - 1;
+      content = false;
+      continue;
+    }
+    // After these a command starts, so a `{` there opens a group.
+    if (wordy && !content && KEYWORD.test(word)) {
+      i += word.length - 1;
+      continue;
     }
     content = true;
   }
@@ -550,7 +561,8 @@ function chainsCommands(cmd) {
 const WORD = /[^\s;&|()<>]*/y;
 const HEREDOC = /<<-?[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/y;
 const COMPOUND_OPEN = /^(?:if|while|until|for|case|select|\{)$/;
-const COMPOUND_CLOSE = /^(?:fi|done|esac|\})$/;
+const COMPOUND_CLOSE = /^(?:fi|done|esac)$/;
+const KEYWORD = /^(?:do|then|else|elif|!)$/;
 
 // ── audit trail ─────────────────────────────────────────────────────────────
 function record(verdict, reason, subject) {
