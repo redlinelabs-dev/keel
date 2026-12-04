@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { mkdtempSync, rmSync, copyFileSync, mkdirSync, writeFileSync, symlinkSync, linkSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, copyFileSync, mkdirSync, writeFileSync, symlinkSync, linkSync, readFileSync, readdirSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { tmpdir } from "node:os";
 
@@ -308,6 +308,124 @@ describe("confirm: a .env tracked by git and identical to the remote's copy is n
     git(d, "config", "core.sshCommand", `touch ${marker}; false`);
     assert.ok(isAsk(inDir(d, "cat .env")), "a missing object keeps the ask");
     assert.throws(() => readFileSync(marker), "a lazy fetch ran core.sshCommand");
+  });
+});
+
+/**
+ * A pull request is judged by whose repo it targets (ADR-0006). On 2026-12-03 an
+ * overnight run sat seven hours on one `gh pr create` confirm to the owner's own
+ * repo. The overlay's `github.owners` names the owners whose repos a PR may go to
+ * without asking; every GitHub remote, any gh-resolved default and any -R must
+ * belong to one, read from local git with ADR-0005's hardening. Gists still ask.
+ */
+describe("confirm: a pull request to a listed owner's repo goes through", () => {
+  const G = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false"];
+  const git = (cwd, ...args) => {
+    const r = spawnSync("git", [...G, ...args], { cwd, encoding: "utf-8" });
+    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+  };
+  const scratch = [];
+  process.on("exit", () => scratch.forEach((d) => rmSync(d, { recursive: true, force: true })));
+  function repo(origin = "https://github.com/Mine/app.git") {
+    const dir = mkdtempSync(join(tmpdir(), "keel-pr-"));
+    scratch.push(dir);
+    git(dir, "init", "-q");
+    writeFileSync(join(dir, "a.txt"), "a\n");
+    git(dir, "add", "a.txt");
+    git(dir, "commit", "-qm", "init");
+    if (origin) git(dir, "remote", "add", "origin", origin);
+    return dir;
+  }
+  function overlay(body) {
+    const dir = mkdtempSync(join(tmpdir(), "keel-pr-overlay-"));
+    scratch.push(dir);
+    const file = join(dir, "policy.json");
+    if (body !== null) writeFileSync(file, JSON.stringify(body));
+    return file;
+  }
+  const OWNERS = overlay({ github: { owners: ["mine", "my-org"] } });
+  const pr = (cwd, command, file = OWNERS, env = {}) =>
+    run({ tool_name: "Bash", tool_input: { command }, cwd }, { KEEL_POLICY_FILE: file, ...env });
+  const PR = "gh pr create --draft --title 'guard: x' --body 'what broke'";
+  const audit = () =>
+    readdirSync(AUDIT).flatMap((f) => readFileSync(join(AUDIT, f), "utf-8").trim().split("\n")).map((l) => JSON.parse(l));
+
+  test("origin owned by a listed owner, no other remotes: allowed, and logged with the owner match", () => {
+    const d = repo();
+    const cmd = `${PR} --base main`;
+    assert.ok(isAllow(pr(d, cmd)), "a PR to the owner's own repo");
+    const rec = audit().filter((r) => r.subject === cmd).pop();
+    assert.equal(rec?.verdict, "allowed");
+    assert.match(rec.reason, /github\.owners/);
+    assert.match(rec.reason, /mine/i);
+  });
+  test("allowed: an ssh origin, a listed -R, a gh-resolved base, a cwd below the root", () => {
+    const d = repo("git@github.com:my-org/app.git");
+    git(d, "config", "remote.origin.gh-resolved", "base");
+    mkdirSync(join(d, "sub"));
+    assert.ok(isAllow(pr(d, PR)), "ssh origin");
+    assert.ok(isAllow(pr(d, `${PR} -R MY-ORG/app`)), "-R, any case");
+    assert.ok(isAllow(pr(d, `${PR} --repo=mine/other`)), "--repo=");
+    assert.ok(isAllow(pr(join(d, "sub"), PR)), "cwd below the root");
+  });
+
+  const asks = [
+    ["an extra upstream remote outside the list", (d) => git(d, "remote", "add", "upstream", "https://github.com/someone/app.git"), PR],
+    ["gh-resolved set to an unlisted repo", (d) => git(d, "config", "remote.origin.gh-resolved", "someone/app"), PR],
+    ["-R to an unlisted owner", () => {}, `${PR} -R someone/app`],
+    ["--repo to an unlisted owner", () => {}, `${PR} --repo someone/app`],
+    ["-R in a combined short flag", () => {}, `gh pr create -dR someone/app --title ' ' --body ' '`],
+    ["a push URL to an unlisted owner", (d) => git(d, "remote", "set-url", "--push", "origin", "https://github.com/someone/app.git"), PR],
+    ["an insteadOf rewrite to an unlisted owner", (d) => git(d, "config", "url.https://github.com/someone/.insteadOf", "https://github.com/Mine/"), PR],
+    ["a remote that is not plainly github.com (an ssh host alias)", (d) => git(d, "remote", "add", "work", "git@gh-work:mine/app.git"), PR],
+    ["a GitHub Enterprise host", (d) => git(d, "remote", "set-url", "origin", "https://ghe.example.com/mine/app.git"), PR],
+    ["a chained gh pr create", () => {}, `git push -u origin HEAD && ${PR}`],
+    ["a semicolon after it", () => {}, `${PR} ; echo done`],
+    ["a body built by substitution", () => {}, `gh pr create --title t --body "$(cat notes.md)"`],
+    ["a repo from a variable", () => {}, `gh pr create --title t --repo $TARGET`],
+    ["an env-prefixed gh", () => {}, `GH_REPO=someone/app ${PR}`],
+  ];
+  for (const [name, setup, cmd] of asks) {
+    test(`still asks: ${name}`, () => {
+      const d = repo();
+      setup(d);
+      assert.ok(isAsk(pr(d, cmd)), cmd);
+    });
+  }
+  test("still asks: GH_REPO in the environment names an unlisted owner", () => {
+    assert.ok(isAsk(pr(repo(), PR, OWNERS, { GH_REPO: "someone/app" })));
+  });
+  test("still asks: no remote, no repo, no cwd", () => {
+    assert.ok(isAsk(pr(repo(null), PR)), "no remote");
+    const bare = mkdtempSync(join(tmpdir(), "keel-pr-"));
+    scratch.push(bare);
+    assert.ok(isAsk(pr(bare, PR)), "not a repo");
+    assert.ok(isAsk(run({ tool_name: "Bash", tool_input: { command: PR } }, { KEEL_POLICY_FILE: OWNERS })), "no cwd");
+  });
+  test("still asks: an empty or missing list, or no overlay at all", () => {
+    const d = repo();
+    assert.ok(isAsk(pr(d, PR, overlay({ github: { owners: [] } }))), "empty list");
+    assert.ok(isAsk(pr(d, PR, overlay({ bash: {} }))), "no github section");
+    assert.ok(isAsk(pr(d, PR, overlay(null))), "no overlay");
+  });
+  test("gh gist create always asks, even in a listed owner's repo", () => {
+    assert.ok(isAsk(pr(repo(), "gh gist create notes.md")));
+    assert.ok(isAsk(pr(repo(), "gh gist create --public notes.md")));
+  });
+  test("the check runs no command a hostile repo config names (fsmonitor, clean filter, lazy fetch)", () => {
+    const d = repo();
+    const marker = join(d, "ran");
+    git(d, "config", "core.fsmonitor", `touch ${marker}; false`);
+    git(d, "config", "filter.x.clean", `touch ${marker}; cat`);
+    writeFileSync(join(d, ".gitattributes"), "* filter=x\n");
+    git(d, "config", "core.repositoryformatversion", "1");
+    git(d, "config", "extensions.partialClone", "origin");
+    git(d, "config", "remote.origin.promisor", "true");
+    git(d, "config", "core.sshCommand", `touch ${marker}; false`);
+    const tree = spawnSync("git", ["rev-parse", "HEAD^{tree}"], { cwd: d, encoding: "utf-8" }).stdout.trim();
+    rmSync(join(d, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+    pr(d, PR);
+    assert.throws(() => readFileSync(marker), "a repo-configured command ran");
   });
 });
 

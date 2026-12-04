@@ -45,6 +45,14 @@ import Base from "../layouts/Base.astro";
             <li><strong>Your policy wins.</strong> <code>~/.config/keel/policy.json</code>
             can add rules, or exempt shipped ones with <code>bash.allow</code> and
             <code>paths.allow</code>.</li>
+            <li><strong>Pull requests to your own repos go through.</strong>
+            <code>gh pr create</code> skips its prompt when it runs alone and every
+            remote <code>git remote -v</code> prints, plus any <code>-R</code>,
+            <code>GH_REPO</code> or <code>gh-resolved</code> default, is on github.com
+            under an owner in the overlay's <code>github.owners</code>. Git is asked
+            locally, with no network call. Remote config can be rewritten, so it's a
+            seatbelt, not a sandbox. An empty list keeps the prompt, and
+            <code>gh gist create</code> always prompts.</li>
             <li><strong>Private keys are off limits to the file tools.</strong> That covers
             the usual names: <code>id_*</code>, <code>*.pem</code>, <code>*.key</code>,
             and <code>~/.aws/credentials</code>. A key with an unusual name, like a bare
