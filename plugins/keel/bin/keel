@@ -1341,6 +1341,100 @@ function parseFlags(argv) {
   return flags;
 }
 
+/**
+ * The guard's policy overlay, the same file security-guard.mjs reads. Setup
+ * writes one key in it, github.owners; everything else there is the user's.
+ */
+function policyOverlayPath() {
+  return (
+    keelEnv("KEEL_POLICY_FILE")?.trim() ||
+    join(process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "keel", "policy.json")
+  );
+}
+
+/**
+ * The signed-in GitHub login and its orgs, from `gh`. A network call, so it
+ * lives here at setup time and never in the guard hook, which reads the list
+ * from the overlay and nothing else. Returns { owners } or { why } with the
+ * reason the step is skipped.
+ */
+function ghOwners() {
+  const gh = (args) => spawnSync("gh", args, { encoding: "utf-8", timeout: 15000 });
+  const auth = gh(["auth", "status"]);
+  if (auth.error?.code === "ENOENT" || auth.status === 127) return { why: "gh not found" };
+  if (auth.error) return { why: `gh did not answer (${auth.error.code ?? auth.error.message})` };
+  if (auth.status !== 0) return { why: "gh is not signed in — run `gh auth login`, then re-run setup" };
+  const user = gh(["api", "user", "--jq", ".login"]);
+  const orgs = gh(["api", "user/orgs", "--paginate", "--jq", ".[].login"]);
+  if (user.status !== 0 || orgs.status !== 0) return { why: "gh could not list your login and orgs" };
+  const names = `${user.stdout}\n${orgs.stdout}`.split("\n").map((s) => s.trim()).filter(Boolean);
+  // The guard's owner match is [A-Za-z0-9-]+; anything else could never match.
+  const owners = names.filter((n) => /^[A-Za-z0-9-]+$/.test(n));
+  if (!owners.length) return { why: "gh returned no login" };
+  return { owners };
+}
+
+/**
+ * Fill github.owners in the overlay (#38's PR owner allow). Shows the list and
+ * writes only on consent: --github-owners yes, or a yes at the prompt. Adds
+ * owners not already listed, compared without regard to case, and never
+ * removes one; trimming the list is a hand edit. Backs the overlay up first.
+ */
+async function githubOwnersStep(flags, interactive, rl) {
+  const file = policyOverlayPath();
+  const byHand = `add them by hand to ${file}:\n     { "github": { "owners": ["your-login", "your-org"] } }`;
+  console.log(`${c.bold("GitHub owners")}`);
+  console.log(`  ${c.dim("gh pr create goes through without a prompt for repos these own.")}`);
+
+  let overlay = {};
+  if (existsSync(file)) {
+    try {
+      overlay = JSON.parse(readFileSync(file, "utf-8"));
+      if (!overlay || typeof overlay !== "object" || Array.isArray(overlay)) throw new Error("not an object");
+    } catch {
+      console.log(`  ${c.yellow("⚠")} ${file} is not valid JSON — left alone; fix it, then re-run setup\n`);
+      return;
+    }
+  }
+  const listed = Array.isArray(overlay.github?.owners) ? overlay.github.owners.filter((o) => typeof o === "string") : [];
+  if (listed.length) console.log(`  ${c.green("✔")} listed: ${listed.join(", ")}`);
+
+  const found = ghOwners();
+  if (!found.owners) {
+    console.log(`  ${c.yellow("○")} skipped: ${found.why}`);
+    console.log(`  ${c.dim(byHand)}\n`);
+    return;
+  }
+
+  const seen = new Set(listed.map((o) => o.toLowerCase()));
+  const fresh = found.owners.filter((o) => !seen.has(o.toLowerCase()) && seen.add(o.toLowerCase()));
+  if (!fresh.length) {
+    console.log(`  ${c.green("✔")} already listed: everything gh reports (${found.owners.join(", ")})\n`);
+    return;
+  }
+  console.log(`  gh reports: ${found.owners.join(", ")}`);
+  console.log(`  ${listed.length ? "would add" : "would write"}: ${fresh.join(", ")} ${c.dim(`→ ${file}`)}`);
+
+  let answer = String(flags["github-owners"] ?? "").toLowerCase();
+  if (answer === "true") answer = "yes"; // a bare --github-owners
+  if (!answer && interactive) answer = (await rl.question(`  Save them? [y/N] `)).trim().toLowerCase();
+  if (answer === "y") answer = "yes";
+  if (answer !== "yes") {
+    const how = answer ? "declined" : "pass --github-owners yes to save them";
+    console.log(`  ${c.dim(`not written — ${how}`)}\n`);
+    return;
+  }
+
+  overlay.github = { ...(overlay.github ?? {}), owners: [...listed, ...fresh] };
+  const backedUp = existsSync(file);
+  backupOnce(file);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(overlay, null, 2) + "\n");
+  console.log(`  ${c.green("✔")} written to github.owners`);
+  if (backedUp) console.log(`  ${c.dim(`previous overlay saved to ${file}.keel-backup`)}`);
+  console.log("");
+}
+
 async function cmdSetup(argv) {
   const flags = parseFlags(argv);
   const interactive = stdin.isTTY && !flags["non-interactive"];
@@ -1501,6 +1595,12 @@ async function cmdSetup(argv) {
       } else {
         console.log(`  ${c.dim(`install the bridge: claude plugin install ${a.plugin}@keel`)}\n`);
       }
+    }
+
+    if (flags["skip"]?.split(",").includes("github")) {
+      console.log(`${c.bold("GitHub owners")}\n${c.dim("  skipped (--skip)\n")}`);
+    } else {
+      await githubOwnersStep(flags, interactive, rl);
     }
 
     console.log(`Done. ${c.dim("Restart Claude Code (or /reload-plugins) to pick up MCP changes.")}\n`);
@@ -3343,7 +3443,7 @@ ${c.bold("keel")} — configures third-party memory backends for Claude Code
   keel recall    what memory would surface for a prompt  ${c.dim('"<prompt>" | --duplicates')}
   keel search    what your Hindsight bank holds on a query  ${c.dim('"<query>" [--observations] | --stats')}
   keel retain-id the bank id for a memory file  ${c.dim("<path>... | --audit")}
-  keel setup     interactive wiring         ${c.dim("--<adapter>-… flags, --unset memory|reflect")}
+  keel setup     interactive wiring         ${c.dim("--<adapter>-… flags, --unset memory|reflect, --github-owners yes|no")}
   keel settings  recommended posture, with reasons  ${c.dim("--list to read without applying")}
   keel doctor    verify; exit 1 on problems
   keel update    pull the latest keel + bridge plugins
