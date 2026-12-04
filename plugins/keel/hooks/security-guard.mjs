@@ -820,6 +820,12 @@ function checkDeletion(command, raw) {
  *     separator, redirect (2>/dev/null aside), substitution or glob, so
  *     nothing runs before the read, nothing changes directory (env -C,
  *     sudo -D, a spelled-out cd), and no word is hidden from this parse.
+ *   - or that same read piped (single `|`, never `||`; at most 4 segments)
+ *     into filters that read only stdin: grep/egrep/fgrep with one pattern,
+ *     head, tail, cut, sort, uniq, wc, nl, column -t, tr with two sets.
+ *     Each takes only allowlisted options and no file operand, and every
+ *     word is plain as above. No sed, awk, xargs or pager: nothing that can
+ *     open a file or run a command.
  *   - each option is on that reader's allowlist (no tail -f, grep -r or -f),
  *     and every operand (grep's pattern aside) is a .env path, not even a
  *     template, so no other file rides along: relative, ~/ or absolute, with no .. and
@@ -919,15 +925,61 @@ function matchesRemote(abs, deadline) {
   return work.status === 0 && work.out === shared.out;
 }
 
+// Filters a pipeline may pass the read through. Each reads stdin only: no
+// file operand, no option that opens, writes or runs anything. `operands` is
+// how many non-option words it takes (grep's pattern, tr's two sets).
+const ENV_FILTERS = {
+  grep: { opts: GREP_OPTS, operands: 1 },
+  egrep: { opts: GREP_OPTS, operands: 1 },
+  fgrep: { opts: GREP_OPTS, operands: 1 },
+  head: { opts: HEAD_OPTS, operands: 0 },
+  tail: { opts: HEAD_OPTS, operands: 0 },
+  cut: { opts: ENV_READERS.cut, operands: 0 },
+  sort: { opts: /^-[bdfghiMnrRsuV]+$/, operands: 0 },
+  uniq: { opts: /^-[cdiuD]+$/, operands: 0 },
+  wc: { opts: /^-[lwcmL]+$/, operands: 0 },
+  nl: { opts: null, operands: 0 },
+  column: { opts: /^-t$/, operands: 0 },
+  tr: { opts: null, operands: 2 },
+};
+
+/** True when these words are one allowed filter reading only stdin. */
+function stdinFilter(words) {
+  const f = Object.hasOwn(ENV_FILTERS, words[0]) ? ENV_FILTERS[words[0]] : null;
+  if (!f) return false;
+  let operands = 0;
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (w.length > 1 && w.startsWith("-") && operands === 0) {
+      if (NUMBER_OPTS[words[0]]?.includes(w)) {
+        if (!/^\d+$/.test(words[i + 1] ?? "")) return false;
+        i++;
+      } else if (!f.opts?.test(w)) {
+        return false;
+      }
+      continue;
+    }
+    operands++;
+  }
+  return operands === f.operands;
+}
+
 function onlyTrackedEnvFiles(raw) {
   if (process.env.KEEL_TRACKED_ENV_OFF === "1") return false;
   const cwd = typeof input?.cwd === "string" ? input.cwd : "";
   if (!cwd.startsWith("/")) return false;
+  // A pipeline splits on a single `|` only; `||` is a chain and stays
+  // unparsed. The first segment is the read, judged below; every later one
+  // must be a stdin-only filter.
+  if (raw.includes("||")) return false;
   // `2>/dev/null` is the one redirect let through: it sends stderr nowhere.
-  const words = raw.trim().split(/[ \t]+/).filter((w) => w !== "2>/dev/null");
+  const segments = raw.split("|").map((s) => s.trim().split(/[ \t]+/).filter((w) => w !== "2>/dev/null"));
+  if (segments.length > 4) return false;
+  if (!segments.every((ws) => ws.every((w) => PLAIN_WORD.test(w)))) return false;
+  if (!segments.slice(1).every(stdinFilter)) return false;
+  const words = segments[0];
   const reader = words[0];
   if (words.length < 2 || words.length > 32 || !Object.hasOwn(ENV_READERS, reader)) return false;
-  if (!words.every((w) => PLAIN_WORD.test(w))) return false;
   // Every operand is a file the command reads, so every one must be a .env
   // this check judges (or a template): no other file rides along. grep's
   // first operand is its pattern.

@@ -183,7 +183,9 @@ confirms; templates (`.env.example`, `.sample`, `.template`, `.dist`) pass. The 
 for one shape: the whole command is a single `cat`, `head`, `tail`, `grep`, `nl`, `tac`,
 `cut`, `column` or `strings` with plain, unquoted words (`2>/dev/null` allowed), options
 from a short list per reader (no `tail -f`, `grep -r` or `grep -f`), and no file operand
-other than `.env` files (not even a template). Git must say every one of those `.env` files is
+other than `.env` files (not even a template). That read may be piped (single `|`, up to
+four segments) into `grep` with one pattern, `head`, `tail`, `cut`, `sort`, `uniq`, `wc`, `nl`,
+`column -t` or `tr`, each reading only its input, never a file. Git must say every one of those `.env` files is
 tracked, not matched by an ignore rule, and identical to the copy on the branch's upstream
 or `origin/HEAD`, whichever is a remote-tracking ref. That copy is what everyone with the
 repo already has; the real values usually sit in an ignored `.env.local`, which still
