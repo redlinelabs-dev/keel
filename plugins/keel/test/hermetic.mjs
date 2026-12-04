@@ -36,10 +36,17 @@ delete process.env.HC_TERMINAL_ID;
 delete process.env.HC_SOCKET;
 delete process.env.HC_TERMINAL_SOCKET;
 delete process.env.HC_SESSION;
+//
+// The same for GitHub: from #39 `keel setup` asks `gh` for the signed-in login
+// and orgs, which is a network call with the developer's real token. So `gh`
+// is never the real one either; setup tests that need a signed-in gh put their
+// own fake ahead of this one.
 {
   const dir = mkdtempSync(join(tmpdir(), "keel-test-no-hc-"));
   writeFileSync(join(dir, "hc"), "#!/bin/sh\nexit 127\n");
   chmodSync(join(dir, "hc"), 0o755);
+  writeFileSync(join(dir, "gh"), "#!/bin/sh\nexit 127\n");
+  chmodSync(join(dir, "gh"), 0o755);
   process.env.PATH = `${dir}:${process.env.PATH}`;
   process.env.XDG_RUNTIME_DIR = mkdtempSync(join(tmpdir(), "keel-test-runtime-"));
   const runtime = process.env.XDG_RUNTIME_DIR;

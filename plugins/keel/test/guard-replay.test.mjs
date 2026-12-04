@@ -40,7 +40,10 @@ const RECORDS = readFileSync(join(HERE, "fixtures", "guard-standin.jsonl"), "utf
 // noise lowers this to its new exact count; it is never raised. A change that
 // needs it raised is adding interruptions, and has to argue for that instead.
 // 13 -> 11 (#33): the env-dump wrapper rule became a redirect.
-const NOISE_ASK_CEILING = 11;
+// 11 -> 11 (#35): the fetched-script rules became redirects, but #21's
+// narrowing had already taken the noise they caught (curl into python3 -c).
+// 11 -> 8 (#34): the git config listing rule became a redirect.
+const NOISE_ASK_CEILING = 8;
 
 // Signal the current guard misses, each with what closes it. Known, tracked,
 // and expected to flip: when one starts asking, node:test reports the todo as

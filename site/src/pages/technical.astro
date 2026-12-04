@@ -34,8 +34,9 @@ import Base from "../layouts/Base.astro";
         <div class="spec">
           <h3 id="guard">security guard</h3>
           <p>A <code>PreToolUse</code> hook. It blocks commands that do irreversible damage,
-          and it returns the documented <code>permissionDecision: "ask"</code> before
-          commands shaped like exfiltration.</p>
+          redirects some risky shell commands to a safe form, and returns the documented
+          <code>permissionDecision: "ask"</code> before the other commands it matches as
+          exfiltration.</p>
           <ul>
             <li><strong>Text versus code.</strong> A Dockerfile in a heredoc that mentions
             <code>rm -rf</code> is text. The same text piped into <code>bash</code> is code,
@@ -54,6 +55,30 @@ import Base from "../layouts/Base.astro";
             <code>if</code>, <code>{ }</code>, <code>( )</code>) don't split. A confirm
             rule marked <code>noChainSplit</code> always prompts; the shipped
             source-a-secrets-file-then-send rule is.</li>
+            <li><strong>Unguarded variable deletes.</strong> A redirect, too:
+            <code>rm -r</code> or <code>rm -f</code> where a command starts, on a path with
+            <code>$NAME</code> or <code>$&#123;NAME&#125;</code> in it, is refused with the rewrite
+            <code>"$&#123;VAR:?&#125;"</code> or a literal path, since an empty variable widens the
+            delete. <code>rm -rf $HOME</code> still hits the catastrophe block first.</li>
+            <li><strong>Sends and dumps with a safe form.</strong> Four more shell-command
+            rules, once asks, redirect. <code>curl</code> or <code>wget</code> sending data
+            with a secret-sounding word later on the line: curl alone on its own line, retried
+            in a shell loop, not <code>--retry-delay</code>. A local file uploaded over HTTP:
+            the body inline, or the Edit or Write tool for text that mentions curl.
+            <code>docker compose config</code>: <code>--quiet</code> or
+            <code>--services</code>. <code>git config --list</code>:
+            <code>git config --get &lt;key&gt;</code>. When the data really is a credential,
+            the reason tells the agent to stop and ask you; that part is instruction text,
+            not enforcement.</li>
+            <li><strong>Fetched scripts are read before they run.</strong> A
+            <code>curl</code> or <code>wget</code> piped into <code>sh</code>,
+            <code>bash</code>, <code>zsh</code>, <code>python</code> or <code>perl</code>
+            is redirected: download it to a file, read it, then run the file. This moves
+            the check from you to the agent. You used to be asked, and those asks went
+            through unread. The agent reads the script now, and nothing guards running the
+            downloaded file. Inline programs that read the download as data
+            (<code>python3 -c</code>, <code>-m</code>, <code>perl -e</code>,
+            <code>bash -c</code>) pass.</li>
             <li><strong>Fails closed.</strong> If the policy is broken, every mutating tool
             (Bash, Edit, Write) is blocked. Reads stay open.</li>
             <li><strong>Your policy wins.</strong> <code>~/.config/keel/policy.json</code>
@@ -64,7 +89,9 @@ import Base from "../layouts/Base.astro";
             remote <code>git remote -v</code> prints, plus any <code>-R</code>,
             <code>GH_REPO</code> or <code>gh-resolved</code> default, is on github.com
             under an owner in the overlay's <code>github.owners</code>. Git is asked
-            locally, with no network call. Remote config can be rewritten, so it's a
+            locally, with no network call. <code>keel setup</code> can fill the list:
+            with <code>gh</code> signed in, it shows your login and orgs and adds them
+            after you say yes. Remote config can be rewritten, so it's a
             seatbelt, not a sandbox. An empty list keeps the prompt, and
             <code>gh gist create</code> always prompts.</li>
             <li><strong>Private keys are off limits to the file tools.</strong> That covers

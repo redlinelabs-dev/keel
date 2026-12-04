@@ -83,9 +83,9 @@ break your workflow is a guard you'll eventually disable.
 
 Blocks irreversible catastrophe — recursive deletes of the filesystem root or a
 system directory, `mkfs`, raw writes to block devices, fork bombs — and asks before
-exfiltration-shaped commands: piping a remote script into a shell, uploading a
-credential file over HTTP, copying an ssh key to a remote host, force pushes,
-publishing local content to a gist.
+exfiltration-shaped commands: piping a secret file to the network, copying an ssh key to
+a remote host, force pushes, publishing local content to a gist. Where a shell command
+has a safe form, it redirects instead (below).
 
 An environment dump is redirected instead of asked about: the guard refuses the command
 with a reason that names the rewrite (name the variable you need, write `[e]nv` in a
@@ -104,6 +104,33 @@ reads as a command start, so `"hook|env|secret"` is redirected to `[e]nv`.
 Both are pattern checks on the command text, so some shapes reach neither (`"env" | grep`,
 `x=$(env)`, `scripts/env` without `./`, `stdbuf /opt/env`), and `bash.allow` exempts either.
 
+`rm` with `-r`/`-f` (or `--recursive`/`--force`) on a path built from a variable is
+redirected too: an empty variable turns `rm -rf "$DIR/x"` into `rm -rf /x`. The reason
+names the rewrite: guard each variable as `"${VAR:?}"`, so an empty one stops the
+command, or use a literal path. The rule needs `rm` where a command starts (the line's
+start, after `;`, `&`, `|`, `(`, `{` or a backtick, or after `do`, `then`, `else`,
+`xargs`, `sudo` or `exec`) and a `$NAME` or `${NAME}` later in the same command. It
+doesn't reach `$1`, `$@`, `$(...)` or `${NAME:-default}`. `rm -rf $HOME` and its kin
+still hit the catastrophe block, which runs first.
+
+Four more shell-command rules redirect, each with the pattern it had as an ask, except
+that the compose rule now lets `--services` through as it did `--quiet`:
+
+- `curl` or `wget` sending data (`-d`, `--data`, `--json`, `-F`, `-T`, `--post-data`) with
+  a secret-sounding word (`.env`, a key path, `secret`, `token`, `password`, `.pem`) later
+  on the same line is redirected to curl alone on its own line, with no such words on it,
+  retried in a shell loop rather than with `--retry-delay`.
+- Uploading a local file over HTTP (`-T`, `-d @file`, `-F name=@file`, `--post-file`) is
+  redirected to sending the body inline, or, for text that mentions curl, to writing it
+  with the Edit or Write tool rather than a heredoc.
+- `docker compose config` is redirected to `config --quiet` or `config --services`.
+- `git config --list` is redirected to `git config --get <key>`.
+
+The first two reasons tell the agent to stop and ask you when the data really is a
+credential or a file that has to leave the machine; a reason is text the agent reads, so
+that part is instruction, not enforcement. A command that matches one of these and an ask
+rule (`cat .env | curl -d @- …`) is redirected, since redirects run first.
+
 `bash.redirect` is checked after the blocks (`bash.blocked` and protected deletions) and
 before `bash.confirm`. A redirect exits like a block, with `REDIRECTED` and the reason on
 stderr, and the guard's log records the verdict `redirected`. Your overlay can add
@@ -120,6 +147,13 @@ danger itself. A confirm rule with `"noChainSplit": true` always asks instead; t
 rule for sourcing a secrets file and then sending an authenticated request has it, because
 the chain is the shape it catches. The split is logged as `redirected`, and `bash.allow`
 exempts a chained command like any other.
+
+Piping a script from `curl` or `wget` straight into `sh`, `bash`, `zsh`, `python` or
+`perl` is redirected too: download it to a file, read it, then run the file. This one
+moves the check rather than keeping it with you. You used to be asked, and those asks
+were mostly approved unread; now the agent reads the script, and nothing guards running
+the downloaded file. Shapes that read the download as data pass (`python3 -c`,
+`python3 -m`, `perl -e`, `bash -c`, or a script file named as an argument).
 
 Printing a `.env` or `.env.<suffix>` file with a reader such as `cat`, `grep` or `less`
 asks; templates (`.env.example`, `.sample`, `.template`, `.dist`) pass. The ask is skipped
@@ -140,7 +174,10 @@ fetch off; `KEEL_TRACKED_ENV_OFF=1` turns the skip off. The Read tool is not gat
 
 `gh pr create` asks unless the pull request goes to a repo whose owner you listed under
 `github.owners` in your policy overlay (`{ "github": { "owners": ["you", "your-org"] } }`,
-compared without regard to case). Draft or not makes no difference. The ask is skipped only
+compared without regard to case). `keel setup` can fill the list: with `gh` installed and
+signed in, it asks `gh` for your login and orgs, shows them, and adds the ones not yet
+listed after you say yes. That is setup's network call; the guard itself only reads the
+list. Draft or not makes no difference. The ask is skipped only
 when the whole command is one `gh pr create` with no separator, pipe, redirect, variable or
 substitution outside its quoted title and body; every URL `git remote -v` prints is a
 `github.com` URL with a listed owner; and any `-R`/`--repo`, `GH_REPO` or `gh-resolved`
@@ -359,6 +396,9 @@ keel settings  recommended posture, each rule explained and linked
 keel setup     names this machine and wires the adapters, writing to
                settings.json, the one user-level file Claude Code reads
                (--device <name> sets the activity-log device non-interactively)
+               with gh signed in, it also shows your GitHub login and orgs
+               and adds them to github.owners in your policy overlay on a
+               yes (--github-owners yes; backs the overlay up first)
 keel update    pull the latest keel + any installed bridge plugins
                (the update slice of install.sh; the script stays the
                 full-ceremony path for backup, reset, and first install)

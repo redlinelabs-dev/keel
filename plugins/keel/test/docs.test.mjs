@@ -206,6 +206,33 @@ test("the docs name the chain-split opt-out the shipped policy carries", () => {
   }
 });
 
+// #34 moved four confirms into bash.redirect. The README and both plain
+// mentions on the philosophy page said the guard asks before uploading a
+// credential file / sending private files; for these shapes it now steers.
+test("the docs describe the HTTP upload, compose and git config rules as redirects", () => {
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  assert.doesNotMatch(readme, /asks before[^.]*uploading a\s+credential file over HTTP/i);
+  assert.match(readme, /Four more shell-command rules redirect/);
+  const philosophy = readFileSync(join(root, "site", "src", "pages", "philosophy.astro"), "utf8");
+  assert.doesNotMatch(philosophy, /asks? before\s+(?:the\s+)?common ways of sending private files/i);
+  const technical = readFileSync(join(root, "site", "src", "pages", "technical.astro"), "utf8");
+  assert.match(technical, /git config --get &lt;key&gt;/);
+});
+
+// #35 made piping a fetched script into an interpreter a redirect. The README
+// listed it among the asks. ADR-0006: this redirect moves the check to the
+// agent rather than keeping it, so the docs must not say it keeps the same
+// protection, and must say what is left unguarded.
+test("the fetched-script redirect is described with its trade-off, not as an ask", () => {
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  const page = readFileSync(join(pagesDir, "technical.astro"), "utf8");
+  assert.doesNotMatch(readme, /asks before[^.]*piping a remote script/i);
+  for (const [file, text] of [["README.md", readme], ["technical.astro", page]]) {
+    assert.match(text, /download it to a file, read it, then run the file/i, file);
+    assert.match(text, /nothing guards running\s+the\s+downloaded file/i, file);
+  }
+});
+
 // The re-audit found "v0.4" alive on the site while everything else said 0.5 —
 // the version test checked the README and manifests but not the pages. Same
 // disease, wider net, again.
@@ -307,4 +334,14 @@ test("the install page's off-switch table has every *_OFF key the code reads", (
   );
   assert.ok(inCode.size > 0, "found no *_OFF keys in the code");
   assert.deepEqual([...table].sort(), [...inCode].sort(), "install.astro off-switch table vs the code");
+});
+
+// #36 shipped a redirect no rule had before: rm -r/-f on a variable path.
+// The README and the technical page name it and its rewrite.
+test("the variable-path rm redirect is listed with its rewrite", () => {
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  const page = readFileSync(join(pagesDir, "technical.astro"), "utf8");
+  assert.match(readme, /path built from a variable is\s+redirected/);
+  assert.match(readme, /`"\$\{VAR:\?\}"`/);
+  assert.match(page, /"\$&#123;VAR:\?&#125;"/);
 });
