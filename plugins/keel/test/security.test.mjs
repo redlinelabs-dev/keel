@@ -113,6 +113,12 @@ describe("redirect: rm -r/-f on a path built from a variable", () => {
     ["after xargs with flags", "printf x | xargs -0 rm -rf $P"],
     ["after sudo", "sudo rm -rf $DIR"],
     ["one guarded variable, one not", 'rm -rf "${DIR:?}/$SUB"'],
+    // Positional parameters are empty as often as any variable.
+    ["a positional parameter", "rm -rf $1/x"],
+    ["a braced positional parameter", "rm -rf ${2}/x"],
+    ['"$@"', 'rm -rf "$@"'],
+    ["$*", "rm -rf $*"],
+    ["${@}", 'rm -rf "${@}"'],
   ];
   for (const [name, cmd] of redirects) {
     test(`redirects: ${name}`, () => {
@@ -121,11 +127,14 @@ describe("redirect: rm -r/-f on a path built from a variable", () => {
       assert.match(r.stderr, /Rewrite and retry/);
       assert.match(r.stderr, /"\$\{VAR:\?\}"/, "the reason names the guarded form");
       assert.match(r.stderr, /literal path/);
+      assert.match(r.stderr, /"\$\{1:\?\}"/, "the reason names the guarded positional form");
     });
   }
 
   const passes = [
     ["a guarded variable", 'rm -rf "${DIR:?}"'],
+    ["a guarded positional parameter", 'rm -rf "${1:?}/x"'],
+    ["the PID, which is never empty", "rm -rf /tmp/build.$$"],
     ["a guarded variable with a suffix", 'rm -rf "${DIR:?}/build"'],
     ["a guarded variable after --", 'rm -rf -- "${T:?}"'],
     ["a literal relative path", "rm -rf build/"],
@@ -144,7 +153,7 @@ describe("redirect: rm -r/-f on a path built from a variable", () => {
 
   // The README names these as shapes the rule doesn't reach; pinned so the
   // claim fails here first if the pattern widens or narrows.
-  for (const cmd of ["rm -rf $1", 'rm -rf "$@"', "rm -rf $(mktemp -d)", 'rm -rf "${DIR:-build}"']) {
+  for (const cmd of ["rm -rf $(mktemp -d)", 'rm -rf "${DIR:-build}"']) {
     test(`documented gap, passes: ${cmd}`, () => assert.ok(isAllow(logged(cmd)), cmd));
   }
 

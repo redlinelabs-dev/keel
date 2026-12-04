@@ -109,8 +109,9 @@ redirected too: an empty variable turns `rm -rf "$DIR/x"` into `rm -rf /x`. The 
 names the rewrite: guard each variable as `"${VAR:?}"`, so an empty one stops the
 command, or use a literal path. The rule needs `rm` where a command starts (the line's
 start, after `;`, `&`, `|`, `(`, `{` or a backtick, or after `do`, `then`, `else`,
-`xargs`, `sudo` or `exec`) and a `$NAME` or `${NAME}` later in the same command. It
-doesn't reach `$1`, `$@`, `$(...)` or `${NAME:-default}`. `rm -rf $HOME` and its kin
+`xargs`, `sudo` or `exec`) and a `$NAME`, `${NAME}` or positional parameter (`$1`, `$@`,
+`$*`, guarded as `"${1:?}"`) later in the same command. It doesn't reach `$(...)` or
+`${NAME:-default}`. `rm -rf $HOME` and its kin
 still hit the catastrophe block, which runs first.
 
 Four more shell-command rules redirect, each with the pattern it had as an ask, except

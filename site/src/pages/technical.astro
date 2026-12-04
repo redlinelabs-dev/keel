@@ -60,7 +60,8 @@ import Base from "../layouts/Base.astro";
             command-substituted secret, and the key and credential material rules.</li>
             <li><strong>Unguarded variable deletes.</strong> A redirect, too:
             <code>rm -r</code> or <code>rm -f</code> where a command starts, on a path with
-            <code>$NAME</code> or <code>$&#123;NAME&#125;</code> in it, is refused with the rewrite
+            <code>$NAME</code>, <code>$&#123;NAME&#125;</code> or a positional parameter
+            (<code>$1</code>, <code>$@</code>) in it, is refused with the rewrite
             <code>"$&#123;VAR:?&#125;"</code> or a literal path, since an empty variable widens the
             delete. <code>rm -rf $HOME</code> still hits the catastrophe block first.</li>
             <li><strong>Sends and dumps with a safe form.</strong> Four more shell-command
