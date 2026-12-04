@@ -78,3 +78,24 @@ _Avoid_: recall — that is the hook above, though the Hindsight endpoint it cal
 **Felt need**:
 A need that has occurred at least once, here, to the user — not in someone else's
 demo, repo, or documentation. The admission bar for anything beyond prose (ADR-0001).
+
+### Guard
+
+**Block**:
+The guard refusing a command outright, with no safe form to offer.
+_Avoid_: deny
+
+**Confirm**:
+The guard handing a command to the human to approve or refuse. The only verdict
+that waits on someone being at the keyboard.
+_Avoid_: ask, prompt (as a noun for the verdict)
+
+**Redirect**:
+The guard refusing a command while naming a safe rewrite, so the agent retries
+without the human. Stricter than a confirm: the dangerous form is never offered.
+_Avoid_: soft block, steer
+
+**Unattended run**:
+A session the owner launched to work without them, in which no confirm can be
+answered: each becomes a block the agent skips and reports.
+_Avoid_: AFK mode, headless

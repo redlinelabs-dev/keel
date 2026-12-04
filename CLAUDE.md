@@ -63,3 +63,17 @@ more.
   job is not the bar, the comment is.
 - Dependabot patch and minor bumps of Actions auto-merge; majors are labelled
   high and wait.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on redlinelabs-dev/keel, via `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels, each named after its role. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: the glossary is `CONTEXT.md` (not `GLOSSARY.md`), and decisions are in `docs/adr/`. See `docs/agents/domain.md`.
