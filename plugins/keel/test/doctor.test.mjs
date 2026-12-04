@@ -186,7 +186,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
     const r = run(null, [["confirm", SED], ["confirm", PY], ["confirm", CAT], ["confirm", "git push --force"]]);
     assert.equal(r.status, 0, r.stdout);
     assert.match(r.line, /edit habit: no paragraph/);
-    assert.match(r.line, /3 of 4 shell-command ask/);
+    assert.match(r.line, /3 of 4 shell-command confirm/);
     assert.match(r.stdout, /Edit files with the Edit and Write tools/);
   });
 
@@ -207,25 +207,25 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
   test("rule present, no shell edits -> green", () => {
     const r = run(RULE, [["confirm", "git push --force"]]);
     assert.match(r.line, /✔.* edit habit: a paragraph/);
-    assert.match(r.line, /0 of 1 shell-command ask/);
+    assert.match(r.line, /0 of 1 shell-command confirm/);
   });
 
   test("rule present, edit-shaped asks continue -> warns without the paragraph", () => {
     const r = run(RULE, [["confirm", SED]]);
     assert.equal(r.status, 0, r.stdout);
-    assert.match(r.line, /those asks continue/);
+    assert.match(r.line, /those confirms continue/);
     assert.doesNotMatch(r.stdout, /a paragraph like this/);
   });
 
   test("only the last 7 days of asks count, and only asks", () => {
     const r = run(null, [["confirm", SED, 8], ["blocked", SED], ["alert", PY], ["confirm", "ls"]]);
-    assert.match(r.line, /0 of 1 shell-command ask/);
+    assert.match(r.line, /0 of 1 shell-command confirm/);
   });
 
   test("a redirected record is read without error and is not counted as an ask", () => {
     const r = run(null, [["redirected", SED], ["redirected", "env"], ["confirm", "ls"]]);
     assert.equal(r.status, 0, r.stdout);
-    assert.match(r.line, /0 of 1 shell-command ask/);
+    assert.match(r.line, /0 of 1 shell-command confirm/);
   });
 
   // An unattended record is a confirm nobody could answer (#40): the step was
@@ -233,7 +233,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
   test("an unattended record is read without error and counts as the ask it replaced", () => {
     const r = run(null, [["unattended", SED], ["unattended", "chmod 777 out"], ["confirm", "ls"]]);
     assert.equal(r.status, 0, r.stdout);
-    assert.match(r.line, /1 of 3 shell-command ask/);
+    assert.match(r.line, /1 of 3 shell-command confirm/);
   });
 
   test("a rule must name the tool and the shell shape in one paragraph", () => {
@@ -243,7 +243,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
 
   test("sed without -i and a heredoc to git are not shell edits", () => {
     const r = run(null, [["confirm", "echo x | sed 's/a/b/'"], ["confirm", "git commit -F- <<'EOF'\nm\nEOF"]]);
-    assert.match(r.line, /0 of 2 shell-command ask/);
+    assert.match(r.line, /0 of 2 shell-command confirm/);
   });
 
   test("a heredoc that is a commit message, a PR body, a bare cat or a herestring is not counted", () => {
@@ -253,7 +253,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "python3 <<< 'print(1)'"],
       ["confirm", "cat <<'EOF'\nx\nEOF"],
     ]);
-    assert.match(r.line, /0 of 4 shell-command ask/);
+    assert.match(r.line, /0 of 4 shell-command confirm/);
   });
 
   test("path-qualified interpreters, tee to a file and cat in either order are counted", () => {
@@ -262,13 +262,13 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "tee -a t.txt <<'EOF'\nx\nEOF"],
       ["confirm", "cat <<'EOF' > t.txt\nx\nEOF"],
     ]);
-    assert.match(r.line, /3 of 3 shell-command ask/);
+    assert.match(r.line, /3 of 3 shell-command confirm/);
   });
 
   test("only shell-command asks are counted, and junk rows don't crash it", () => {
     const r = run(null, ["null", "[]", "not json", "7", ["confirm", SED], ["confirm", "x", 0, "Read"], ["confirm", "x", 0, "Write"]]);
     assert.equal(r.status, 0, r.stdout);
-    assert.match(r.line, /1 of 1 shell-command ask/);
+    assert.match(r.line, /1 of 1 shell-command confirm/);
   });
 
   test("text inside a heredoc body is never read as a command", () => {
@@ -278,7 +278,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "cat <<EOF >&2\nwarning\nEOF"],
       ["confirm", "cat <<EOF > /dev/null\nx\nEOF"],
     ]);
-    assert.match(r.line, /0 of 4 shell-command ask/);
+    assert.match(r.line, /0 of 4 shell-command confirm/);
   });
 
   test("a heredoc fed to a named script is stdin, not the program; - and flags before it still count", () => {
@@ -287,7 +287,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "node --test x.mjs <<'EOF'\nx\nEOF"],
       ["confirm", "python3 -I - t.test.mjs <<'EOF'\nopen('t','a')\nEOF"],
     ]);
-    assert.match(r.line, /1 of 3 shell-command ask/);
+    assert.match(r.line, /1 of 3 shell-command confirm/);
   });
 
   test("a paragraph needs the Edit or Write *tool*, not the bare word", () => {
@@ -301,7 +301,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "gh pr create --title 'guard: ask on perl -pi edits' --body-file pr.md"],
       ["confirm", "sed -i 's/a/b/' f"],
     ]);
-    assert.match(r.line, /1 of 3 shell-command ask/);
+    assert.match(r.line, /1 of 3 shell-command confirm/);
   });
 
   test("heredoc bodies are dropped for quoted, dotted and escaped delimiters", () => {
@@ -311,7 +311,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "git commit -F- <<\\EOF\nsed -i x f\nEOF"],
       ["confirm", "tee /dev/stderr <<EOF\nx\nEOF"],
     ]);
-    assert.match(r.line, /0 of 4 shell-command ask/);
+    assert.match(r.line, /0 of 4 shell-command confirm/);
   });
 
   test("a << inside a quoted string is not an opener, and doesn't hide the next line", () => {
@@ -320,12 +320,12 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "git commit -m \"drop <<LEGACY markers\nand more\" && sed -i s/a/b/ f"],
       ["confirm", "git commit -m \"$(cat <<'EOF'\nsed -i x\nEOF\n)\""],
     ]);
-    assert.match(r.line, /2 of 3 shell-command ask/);
+    assert.match(r.line, /2 of 3 shell-command confirm/);
   });
 
   test("an arithmetic shift is not a heredoc opener", () => {
     const r = run(null, [["confirm", "echo $((1<<2))\nsed -i s/a/b/ f"], ["confirm", "echo $((x<<$n))\nsed -i s/a/b/ f"]]);
-    assert.match(r.line, /2 of 2 shell-command ask/);
+    assert.match(r.line, /2 of 2 shell-command confirm/);
   });
 
   test("a commit message cut at the guard's 400 characters is still a body", () => {
@@ -333,7 +333,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
     const head = "git commit -F- <<'EOF'\ndoctor: x\n\nWe stopped using sed -i and python3 - <<'PY' here.\n";
     const cut = (head + "y".repeat(500) + "\nEOF").slice(0, 400);
     assert.equal(cut.length, 400);
-    assert.match(run(null, [["confirm", cut]]).line, /0 of 1 shell-command ask/);
+    assert.match(run(null, [["confirm", cut]]).line, /0 of 1 shell-command confirm/);
   });
 
   test("a quoted -m or --body cut at the guard's 400 characters is still quoted", () => {
@@ -343,11 +343,11 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       `gh pr create --title t --body "Agents ran python3 - <<'PY' to edit. ${pad}"`,
       `git commit -m 'stop sed -i here ${pad}'`,
     ].map((c) => ["confirm", c.slice(0, 400)]);
-    assert.match(run(null, rows).line, /0 of 3 shell-command ask/);
+    assert.match(run(null, rows).line, /0 of 3 shell-command confirm/);
   });
 
   test("sed -i with an attached quoted suffix is counted", () => {
-    assert.match(run(null, [["confirm", "sed -i'' 's/a/b/' f"], ["confirm", "sed -i'.bak' x f"]]).line, /2 of 2 shell-command ask/);
+    assert.match(run(null, [["confirm", "sed -i'' 's/a/b/' f"], ["confirm", "sed -i'.bak' x f"]]).line, /2 of 2 shell-command confirm/);
   });
 
   for (const rule of [
@@ -920,8 +920,39 @@ describe("doctor flags overlay rules a shipped redirect makes redundant", () => 
         assert.equal(r.status, 2, `${command}: ${r.stdout}${r.stderr}`);
         assert.ok(r.stderr.startsWith(`[keel] REDIRECTED: ${e.reason}`), `${command} -> ${r.stderr.split("\n")[0]}`);
       }
+      // The rewrites and passes doctor tests a flagged rule against must
+      // really pass the guard, or "which the shipped rule lets through" lies.
+      assert.ok(e.passes?.length > 0, `no passes listed: ${e.reason}`);
+      for (const command of e.passes) {
+        const r = spawnSync(process.execPath, [GUARD], {
+          input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
+          encoding: "utf-8",
+          env: { ...process.env, KEEL_ACTIVITY_DIR: act, KEEL_POLICY_FILE: "/nonexistent/keel/policy.json" },
+        });
+        assert.equal(r.status, 0, `should pass: ${command}: ${r.stderr}`);
+        assert.equal(JSON.parse(r.stdout).continue, true, `should pass: ${command}: ${r.stdout}`);
+      }
     }
     rmSync(act, { recursive: true, force: true });
+  });
+
+  test("a flagged rule broader than the shipped one names what removing it loosens", () => {
+    const r = withOverlay({ bash: { blocked: NOVEMBER } });
+    // November's env rule catches env as a word before |, which the shipped
+    // rules let through inside a grep pattern.
+    assert.match(r.stdout, /also catches `grep -E "env\|hook" src`, which the shipped rule lets through/);
+    // November's exfil rule reads -to in a URL slug as -T.
+    assert.match(r.stdout, /also catches `curl -s https:\/\/example\.com\/posts\/how-to-rotate-a-token -o p\.html`/);
+    r.done();
+  });
+
+  test("an exact copy of the shipped pattern names nothing it loosens", () => {
+    const shipped = JSON.parse(readFileSync(POLICY, "utf-8")).bash.redirect;
+    const rm = shipped.find((s) => s.reason.startsWith("rm -r/-f on a path"));
+    const r = withOverlay({ bash: { blocked: [{ pattern: rm.pattern, reason: "my copy of the rm rule" }] } });
+    assert.match(r.stdout, /1 rule\(s\) in your policy overlay/);
+    assert.doesNotMatch(r.stdout, /also catches/);
+    r.done();
   });
 
   test("the four November rules are flagged, rule by rule, and nothing is written", () => {
@@ -994,6 +1025,39 @@ describe("doctor flags overlay rules a shipped redirect makes redundant", () => 
       assert.deepEqual(r.backups, []);
       if (args.length) assert.match(r.stdout, /not removed — declined/);
       r.done();
+    }
+  });
+
+  /**
+   * The overlay path is computed twice: USER_POLICY in the guard and
+   * policyOverlayPath() in bin/keel. A shared module would be one source, but
+   * a static import is a new way for the guard to crash before it can fail
+   * closed (a crashed hook is non-blocking), and tests copy the guard alone.
+   * So the two are pinned to agree: for each way the path is chosen, the file
+   * the guard names in a redirect is the one doctor reads.
+   */
+  test("the guard and doctor agree on the overlay path", () => {
+    const cases = [
+      ["the default under HOME", (root) => ({})],
+      ["XDG_CONFIG_HOME", (root) => ({ XDG_CONFIG_HOME: join(root, "xdg") })],
+      ["KEEL_POLICY_FILE", (root) => ({ KEEL_POLICY_FILE: join(root, "elsewhere", "p.json"), XDG_CONFIG_HOME: join(root, "xdg") })],
+    ];
+    for (const [name, make] of cases) {
+      const w = world(ok);
+      const env = { ...process.env, HOME: w.root, CLAUDE_CONFIG_DIR: w.cfg, ...make(w.root) };
+      for (const k of ["KEEL_POLICY_FILE", "XDG_CONFIG_HOME"]) if (!(k in make(w.root))) delete env[k];
+      const g = spawnSync(process.execPath, [GUARD], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git config --list" } }),
+        encoding: "utf-8",
+        env: { ...env, KEEL_ACTIVITY_DIR: join(w.root, "act") },
+      });
+      const path = /exempt it in (\S+):\n/.exec(g.stderr)?.[1];
+      assert.ok(path?.startsWith(w.root), `${name}: guard named ${path}\n${g.stderr}`);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "{}\n");
+      const d = spawnSync(process.execPath, [KEEL, "doctor"], { encoding: "utf-8", env: { ...env, PATH: `${w.bin}:${process.env.PATH}` } });
+      assert.ok(d.stdout.includes(path.replace(w.root, "~")), `${name}: doctor did not read ${path}\n${d.stdout}`);
+      rmSync(w.root, { recursive: true, force: true });
     }
   });
 

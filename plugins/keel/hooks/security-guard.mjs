@@ -134,10 +134,16 @@ function block(reason, detail) {
 /**
  * Refuse, naming the safe rewrite (ADR-0006). The same exit-2 signal as a
  * block, labelled differently so the agent reads it as "retry like this", not
- * "stop". The reason carries the rewrite; nothing here offers a way around it.
+ * "stop". The reason carries the rewrite. Like block(), it names the off
+ * switch, a bash.allow entry in the overlay, addressed to the owner: an agent
+ * editing that file meets the policy's own confirm.
  */
 function redirect(reason, detail) {
-  process.stderr.write(`[keel] REDIRECTED: ${reason}\n${detail ? `\n${detail}\n` : ""}`);
+  process.stderr.write(
+    `[keel] REDIRECTED: ${reason}\n${detail ? `\n${detail}\n` : ""}` +
+      `\nIf this is wrong for the owner's machine, they can exempt it in ${USER_POLICY}:\n` +
+      `  { "bash": { "allow": [ { "pattern": "<regex>", "reason": "why" } ] } }\n`,
+  );
   process.exit(2);
 }
 
@@ -448,11 +454,14 @@ function unwrapInterpreters(cmd) {
  *
  * A sequence operator is `&&`, `||`, `;` or a newline, counted only between
  * two commands: outside single and double quotes, `$( )` and backticks, `#`
- * comments, line continuations, heredoc bodies and compound commands (a
- * loop, an if, a case, a `{ }` group or a `( )` subshell, which are one
- * command the agent can't run in parts), and not as a trailing `;` or newline. Pipes and a lone `&` don't count, because the pipe is often
- * the danger a rule exists to catch, and splitting there would break the
- * shape. A misread here costs a redirect or a confirm, never an allow.
+ * comments, line continuations, heredoc bodies, and loops, ifs and cases
+ * (one command the agent can't run in parts), and not as a trailing `;` or
+ * newline. A `( )` subshell or `{ }` group whose separators sit outside any
+ * loop, if or case does split: `(git push && gh pr create)` reproduced the
+ * 2026-12-03 stall, and its parts run alone. Pipes and a lone `&` don't
+ * count, because the pipe is often the danger a rule exists to catch, and
+ * splitting there would break the shape. A misread here costs a redirect or
+ * a confirm, never an allow.
  */
 function chainsCommands(cmd) {
   const end = (j) => (j < 0 ? cmd.length : j);
@@ -512,36 +521,44 @@ function chainsCommands(cmd) {
           i = m.index + m[0].length - 1;
         }
       } else if (c !== ";") i++;
-      if (content && nest.length === 0) split = true;
+      // Inside ( ) and { } groups a separator still splits; inside a loop,
+      // an if or a case it doesn't.
+      if (content && !nest.includes("word")) split = true;
       content = false;
       continue;
     }
     // A word, quoted string, substitution or operator: part of a command.
+    // Only a command's first word can open or close a compound command;
+    // sticky, so a long command isn't copied once per character.
+    const wordy = !dquote && /[^\s'"`\\$]/.test(c);
+    let word = "";
+    if (wordy && !content) {
+      WORD.lastIndex = i;
+      word = WORD.exec(cmd)[0];
+    }
+    const top = nest[nest.length - 1];
+    // A `)` closes only a `(`, so a case pattern's `)` closes nothing. A
+    // separator just before a group's close ends its last command, so it
+    // doesn't split.
+    if (wordy && ((c === ")" && top === "(") || (!content &&
+        ((top === "{" && word === "}") || (top === "word" && COMPOUND_CLOSE.test(word)))))) {
+      nest.pop();
+      i += c === ")" ? 0 : word.length - 1;
+      content = true;
+      split = false;
+      continue;
+    }
     if (split) return true;
-    if (!dquote && /[^\s'"`\\$]/.test(c)) {
-      // Separators inside a compound command (a loop, an if, a { } group or a
-      // ( ) subshell) belong to that one command, so they don't split it.
-      // Only a command's first word can open or close one; sticky, so a long
-      // command isn't copied once per character.
-      let word = "";
-      if (!content) {
-        WORD.lastIndex = i;
-        word = WORD.exec(cmd)[0];
-      }
-      // A `)` closes only a `(`, so a case pattern's `)` closes nothing.
-      const top = nest[nest.length - 1];
-      if (c === "(" || (!content && COMPOUND_OPEN.test(word))) {
-        nest.push(c === "(" ? "(" : "word");
-        i += c === "(" ? 0 : word.length - 1;
-        content = false;
-        continue;
-      }
-      if ((c === ")" && top === "(") || (!content && top === "word" && COMPOUND_CLOSE.test(word))) {
-        nest.pop();
-        i += c === ")" ? 0 : word.length - 1;
-        content = true;
-        continue;
-      }
+    if (wordy && (c === "(" || (!content && COMPOUND_OPEN.test(word)))) {
+      nest.push(c === "(" ? "(" : word === "{" ? "{" : "word");
+      i += c === "(" ? 0 : word.length - 1;
+      content = false;
+      continue;
+    }
+    // After these a command starts, so a `{` there opens a group.
+    if (wordy && !content && KEYWORD.test(word)) {
+      i += word.length - 1;
+      continue;
     }
     content = true;
   }
@@ -550,7 +567,8 @@ function chainsCommands(cmd) {
 const WORD = /[^\s;&|()<>]*/y;
 const HEREDOC = /<<-?[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/y;
 const COMPOUND_OPEN = /^(?:if|while|until|for|case|select|\{)$/;
-const COMPOUND_CLOSE = /^(?:fi|done|esac|\})$/;
+const COMPOUND_CLOSE = /^(?:fi|done|esac)$/;
+const KEYWORD = /^(?:do|then|else|elif|!)$/;
 
 // ── audit trail ─────────────────────────────────────────────────────────────
 function record(verdict, reason, subject) {
@@ -1117,42 +1135,57 @@ if (tool === "Bash") {
   // that names it best; before confirm, because a protected deletion is a stop.
   checkDeletion(scanned, raw);
 
+  // The confirm rule that gates this command, if any: the first that matches
+  // and whose skip predicate doesn't apply. Found before the redirects,
+  // because a confirm with no safe rewrite wins over one: since #34 a secret
+  // file piped to curl matched the upload redirect first, and ADR-0006 keeps
+  // secret-file-to-network a confirm. Skips are logged only once no redirect
+  // fires, as before.
+  let gate = null;
+  const skipped = [];
+  for (const r of compile(policy.bash?.confirm)) {
+    if (!r.re.test(scanned)) continue;
+    if (r.skipWhenGitTracked && onlyTrackedEnvFiles(raw)) {
+      skipped.push("a plain read of .env files tracked by git, not ignored, and identical to the remote's copy");
+      continue;
+    }
+    if (r.skipWhenOwnersListed) {
+      const owners = prToListedOwners(raw);
+      if (owners) {
+        skipped.push(`a pull request to a repo owned by ${owners.join(", ")}, listed in github.owners in your policy overlay`);
+        continue;
+      }
+    }
+    gate = r;
+    break;
+  }
+
   // A redirect refuses and names the safe form, so the agent retries without
   // the human (ADR-0006). After the stops, so a catastrophe is reported as
-  // one; before confirm, because a command with a safe form is never offered
-  // to the human in its dangerous one.
-  for (const r of compile(policy.bash?.redirect)) {
-    if (r.re.test(scanned)) {
-      record("redirected", r.reason, raw);
-      redirect(r.reason, `Command: ${raw.slice(0, 300)}`);
+  // one; skipped when a confirm gates the command, because a rewrite can't
+  // answer what only the owner can.
+  if (!gate) {
+    for (const r of compile(policy.bash?.redirect)) {
+      if (r.re.test(scanned)) {
+        record("redirected", r.reason, raw);
+        redirect(r.reason, `Command: ${raw.slice(0, 300)}`);
+      }
     }
   }
 
-  for (const r of compile(policy.bash?.confirm)) {
-    if (r.re.test(scanned)) {
-      if (r.skipWhenGitTracked && onlyTrackedEnvFiles(raw)) {
-        record("allowed", "a plain read of .env files tracked by git, not ignored, and identical to the remote's copy", raw);
-        continue;
-      }
-      if (r.skipWhenOwnersListed) {
-        const owners = prToListedOwners(raw);
-        if (owners) {
-          record("allowed", `a pull request to a repo owned by ${owners.join(", ")}, listed in github.owners in your policy overlay`, raw);
-          continue;
-        }
-      }
-      // A confirm holds back only its own command (ADR-0006). Before any
-      // other conversion of the confirm, so only the gated step waits.
-      if (!r.noChainSplit && chainsCommands(normalised)) {
-        record("redirected", `run alone: ${r.reason}`, raw);
-        redirect(
-          `${r.reason}. This command is chained (&&, ||, ; or a newline), so the confirm would hold back the whole chain.`,
-          `Rewrite and retry: run the other commands as their own Bash calls first, then run the gated command alone, so only it waits for approval.\n` +
-            `Command: ${raw.slice(0, 300)}`,
-        );
-      }
-      confirm(r.reason, `[keel] ${r.reason}\n\nCommand: ${raw.slice(0, 300)}\n\nProceed?`, raw);
+  for (const why of skipped) record("allowed", why, raw);
+  if (gate) {
+    // A confirm holds back only its own command (ADR-0006). Before any
+    // other conversion of the confirm, so only the gated step waits.
+    if (!gate.noChainSplit && chainsCommands(normalised)) {
+      record("redirected", `run alone: ${gate.reason}`, raw);
+      redirect(
+        `${gate.reason}. This command is chained (&&, ||, ; or a newline), so the confirm would hold back the whole chain.`,
+        `Rewrite and retry: run the other commands as their own Bash calls first, then run the gated command alone, so only it waits for approval.\n` +
+          `Command: ${raw.slice(0, 300)}`,
+      );
     }
+    confirm(gate.reason, `[keel] ${gate.reason}\n\nCommand: ${raw.slice(0, 300)}\n\nProceed?`, raw);
   }
   for (const r of compile(policy.bash?.alert)) {
     if (r.re.test(scanned)) record("alert", r.reason, raw);
