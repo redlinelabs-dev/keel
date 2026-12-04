@@ -297,6 +297,7 @@ function compile(rules) {
         reason: r.reason,
         skipWhenGitTracked: r.skipWhenGitTracked === true,
         skipWhenOwnersListed: r.skipWhenOwnersListed === true,
+        noChainSplit: r.noChainSplit === true,
       };
     } catch (e) {
       if (tool === "Bash") {
@@ -414,6 +415,118 @@ function unwrapInterpreters(cmd) {
   }
   return out;
 }
+
+/**
+ * Does this command chain two commands in sequence? A confirm inside a chain
+ * holds back the whole chain: on 2026-12-03 a `git push` chained to `gh pr
+ * create` waited seven hours behind the PR's confirm (spec #32). So a
+ * confirm-gated command in a chain is redirected to run alone (ADR-0006).
+ *
+ * A sequence operator is `&&`, `||`, `;` or a newline, counted only between
+ * two commands: outside single and double quotes, `$( )` and backticks, `#`
+ * comments, line continuations, heredoc bodies and compound commands (a
+ * loop, an if, a case, a `{ }` group or a `( )` subshell, which are one
+ * command the agent can't run in parts), and not as a trailing `;` or newline. Pipes and a lone `&` don't count, because the pipe is often
+ * the danger a rule exists to catch, and splitting there would break the
+ * shape. A misread here costs a redirect or a confirm, never an allow.
+ */
+function chainsCommands(cmd) {
+  const end = (j) => (j < 0 ? cmd.length : j);
+  // Past a $( ) (j just inside it), with nesting and quotes inside it.
+  const closeParen = (j) => {
+    for (let depth = 1; j < cmd.length; j++) {
+      const c = cmd[j];
+      if (c === "\\") j++;
+      else if (c === "'") j = end(cmd.indexOf("'", j + 1));
+      else if (c === "(") depth++;
+      else if (c === ")" && --depth === 0) return j;
+    }
+    return j;
+  };
+  let dquote = false;
+  const nest = []; // open compound commands
+  let content = false; // the current command has a word in it
+  let split = false; // a separator came after content
+  const heredocs = [];
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (c === "\\") {
+      // An escape, or a line continuation (which joins lines, not commands).
+      if (cmd[++i] === "\n") continue;
+    } else if (c === "'" && !dquote) {
+      i = end(cmd.indexOf("'", i + 1));
+    } else if (c === '"') {
+      dquote = !dquote;
+    } else if (c === "$" && cmd[i + 1] === "(") {
+      i = closeParen(i + 2);
+    } else if (c === "`") {
+      let j = i + 1;
+      while (j < cmd.length && cmd[j] !== "`") j += cmd[j] === "\\" ? 2 : 1;
+      i = j;
+    } else if (dquote) {
+      continue;
+    } else if (c === "#" && (i === 0 || /\s/.test(cmd[i - 1]))) {
+      while (i + 1 < cmd.length && cmd[i + 1] !== "\n") i++;
+      continue;
+    } else if (c === "<" && cmd[i + 1] === "<" && cmd[i + 2] !== "<") {
+      HEREDOC.lastIndex = i;
+      const h = HEREDOC.exec(cmd);
+      if (h) {
+        heredocs.push({ tag: h[2], dash: h[0].startsWith("<<-") });
+        i += h[0].length - 1;
+      }
+    } else if (/\s/.test(c) && c !== "\n") {
+      continue;
+    } else if (c === "\n" || c === ";" || cmd.startsWith("&&", i) || cmd.startsWith("||", i)) {
+      if (c === "\n") {
+        // Skip each pending heredoc's body, through its terminator line.
+        for (const { tag, dash } of heredocs.splice(0)) {
+          const term = new RegExp(`\\n${dash ? "[ \\t]*" : ""}${tag}[ \\t]*(?=\\n|$)`, "g");
+          term.lastIndex = i;
+          const m = term.exec(cmd);
+          if (!m) return false; // unterminated: the rest is body
+          i = m.index + m[0].length - 1;
+        }
+      } else if (c !== ";") i++;
+      if (content && nest.length === 0) split = true;
+      content = false;
+      continue;
+    }
+    // A word, quoted string, substitution or operator: part of a command.
+    if (split) return true;
+    if (!dquote && /[^\s'"`\\$]/.test(c)) {
+      // Separators inside a compound command (a loop, an if, a { } group or a
+      // ( ) subshell) belong to that one command, so they don't split it.
+      // Only a command's first word can open or close one; sticky, so a long
+      // command isn't copied once per character.
+      let word = "";
+      if (!content) {
+        WORD.lastIndex = i;
+        word = WORD.exec(cmd)[0];
+      }
+      // A `)` closes only a `(`, so a case pattern's `)` closes nothing.
+      const top = nest[nest.length - 1];
+      if (c === "(" || (!content && COMPOUND_OPEN.test(word))) {
+        nest.push(c === "(" ? "(" : "word");
+        i += c === "(" ? 0 : word.length - 1;
+        content = false;
+        continue;
+      }
+      if ((c === ")" && top === "(") || (!content && top === "word" && COMPOUND_CLOSE.test(word))) {
+        nest.pop();
+        i += c === ")" ? 0 : word.length - 1;
+        content = true;
+        continue;
+      }
+    }
+    content = true;
+  }
+  return false;
+}
+const WORD = /[^\s;&|()<>]*/y;
+const HEREDOC = /<<-?[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/y;
+const COMPOUND_OPEN = /^(?:if|while|until|for|case|select|\{)$/;
+const COMPOUND_CLOSE = /^(?:fi|done|esac|\})$/;
 
 // ── audit trail ─────────────────────────────────────────────────────────────
 function record(verdict, reason, subject) {
@@ -891,7 +1004,10 @@ function prToListedOwners(raw) {
 // ── dispatch ────────────────────────────────────────────────────────────────
 if (tool === "Bash") {
   const raw = String(ti.command ?? "");
-  const scanned = unwrapInterpreters(stripEnvPrefix(stripMessagePayloads(scannableText(raw))));
+  // The chain split reads the text before interpreter unwrapping, which
+  // appends each payload on a line of its own: that newline is not a chain.
+  const normalised = stripEnvPrefix(stripMessagePayloads(scannableText(raw)));
+  const scanned = unwrapInterpreters(normalised);
 
   /**
    * The guard's own configuration is the one write the overlay cannot exempt,
@@ -996,6 +1112,16 @@ if (tool === "Bash") {
           record("allowed", `a pull request to a repo owned by ${owners.join(", ")}, listed in github.owners in your policy overlay`, raw);
           continue;
         }
+      }
+      // A confirm holds back only its own command (ADR-0006). Before any
+      // other conversion of the confirm, so only the gated step waits.
+      if (!r.noChainSplit && chainsCommands(normalised)) {
+        record("redirected", `run alone: ${r.reason}`, raw);
+        redirect(
+          `${r.reason}. This command is chained (&&, ||, ; or a newline), so the confirm would hold back the whole chain.`,
+          `Rewrite and retry: run the other commands as their own Bash calls first, then run the gated command alone, so only it waits for approval.\n` +
+            `Command: ${raw.slice(0, 300)}`,
+        );
       }
       record("confirm", r.reason, raw);
       ask(`[keel] ${r.reason}\n\nCommand: ${raw.slice(0, 300)}\n\nProceed?`);
