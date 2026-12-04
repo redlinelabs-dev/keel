@@ -233,6 +233,22 @@ test("the fetched-script redirect is described with its trade-off, not as an ask
   }
 });
 
+// #40: an unattended run turns every ask into a skip-and-report block. The
+// docs must name the switch the hook reads, the log verdict to look for, and
+// scope the "list it in the final report" part as instruction text: the block
+// is enforced, the report is not.
+test("the docs describe unattended runs by the switch and verdict the hook uses", () => {
+  const hook = readFileSync(join(root, "plugins", "keel", "hooks", "security-guard.mjs"), "utf8");
+  assert.match(hook, /KEEL_GUARD_UNATTENDED === "1"/);
+  assert.match(hook, /record\("unattended"/);
+  for (const file of ["README.md", join("site", "src", "pages", "technical.astro")]) {
+    const text = readFileSync(join(root, file), "utf8");
+    assert.match(text, /KEEL_GUARD_UNATTENDED=1/, file);
+    assert.match(text, /"verdict":"unattended"/, file);
+    assert.match(text, /final report[^.]*;[^.]*instruction text/, file);
+  }
+});
+
 // The re-audit found "v0.4" alive on the site while everything else said 0.5 —
 // the version test checked the README and manifests but not the pages. Same
 // disease, wider net, again.

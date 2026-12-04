@@ -640,6 +640,105 @@ describe("chain split: a confirm inside a chain is redirected to run alone", () 
 });
 
 /**
+ * An unattended run (spec #32, ADR-0006): the owner launched the session with
+ * KEEL_GUARD_UNATTENDED=1 and nobody can answer a confirm, so every confirm
+ * blocks instead, telling the agent to skip the step, list it for the final
+ * report, and carry on. On 2026-12-03 one confirm held an overnight run for
+ * seven hours. Logged `unattended`, with the original rule's reason.
+ */
+describe("unattended run: every confirm becomes a skip-and-report block", () => {
+  const ON = { KEEL_GUARD_UNATTENDED: "1", KEEL_POLICY_FILE: "/nonexistent/keel/policy.json" };
+  const OFF = { KEEL_POLICY_FILE: "/nonexistent/keel/policy.json" };
+  // Run an event with a fresh activity dir; return the result and its records.
+  const records = (payload, env) => {
+    const dir = mkdtempSync(join(LOGS, "log-"));
+    const r = run(payload, { KEEL_ACTIVITY_DIR: dir, ...env });
+    const recs = readdirSync(dir).flatMap((f) =>
+      readFileSync(join(dir, f), "utf-8").split("\n").filter(Boolean).map((l) => JSON.parse(l)));
+    return { ...r, recs };
+  };
+  const isUnattended = (r, reason) =>
+    r.code === BLOCKED && /^\[keel\] UNATTENDED: /.test(r.stderr) &&
+    /skip/i.test(r.stderr) && /final report/.test(r.stderr) &&
+    r.recs.length === 1 && r.recs[0].verdict === "unattended" && reason.test(r.recs[0].reason);
+
+  test("a bash confirm blocks, logged unattended with the rule's reason", () => {
+    const r = records({ tool_name: "Bash", tool_input: { command: "chmod 777 out" } }, ON);
+    assert.ok(isUnattended(r, /world-writable/i), `${r.stderr}\n${JSON.stringify(r.recs)}`);
+  });
+  test("unset, the same bash command still confirms", () => {
+    const r = records({ tool_name: "Bash", tool_input: { command: "chmod 777 out" } }, OFF);
+    assert.ok(isAsk(r));
+    assert.equal(r.recs[0].verdict, "confirm");
+  });
+  test("only the value 1 turns it on", () => {
+    for (const v of ["0", "", "true", "yes"]) {
+      const r = records({ tool_name: "Bash", tool_input: { command: "chmod 777 out" } }, { ...OFF, KEEL_GUARD_UNATTENDED: v });
+      assert.ok(isAsk(r), `KEEL_GUARD_UNATTENDED=${JSON.stringify(v)}`);
+    }
+  });
+
+  // Path confirms and the guard's own policy, each with the variable set and unset.
+  const HOME = "/home/testuser";
+  const POLICY = `${HOME}/.config/keel/policy.json`;
+  const withOverlay = (overlay, fn) => {
+    const dir = mkdtempSync(join(tmpdir(), "keel-unatt-"));
+    const file = join(dir, "policy.json");
+    writeFileSync(file, JSON.stringify(overlay));
+    try { return fn(file); } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  const kinds = [
+    ["a confirmRead", /read of protected material/, (env) => withOverlay(
+      { paths: { confirmRead: ["~/.ssh/id_*"] } },
+      (file) => records({ tool_name: "Read", tool_input: { file_path: `${HOME}/.ssh/id_rsa` } }, { ...env, HOME, KEEL_POLICY_FILE: file }))],
+    ["a confirmWrite", /write to protected path/, (env) =>
+      records({ tool_name: "Write", tool_input: { file_path: `${HOME}/.aws/config` } }, { ...env, HOME })],
+    ["an edit of the guard's policy", /edit of the guard's own policy/, (env) =>
+      records({ tool_name: "Edit", tool_input: { file_path: POLICY } }, { ...env, HOME, KEEL_POLICY_FILE: POLICY })],
+    ["a shell write to the guard's policy", /shell write to the guard's own policy/, (env) =>
+      records({ tool_name: "Bash", tool_input: { command: `echo "{}" > ${POLICY}` } }, { ...env, HOME, KEEL_POLICY_FILE: POLICY })],
+  ];
+  for (const [name, reason, go] of kinds) {
+    test(`${name} blocks, logged unattended`, () => {
+      const r = go({ KEEL_GUARD_UNATTENDED: "1" });
+      assert.ok(isUnattended(r, reason), `${r.stderr}\n${JSON.stringify(r.recs)}`);
+    });
+    test(`unset, ${name} still confirms`, () => {
+      const r = go({});
+      assert.ok(isAsk(r), r.stderr);
+      assert.deepEqual(r.recs.map((x) => x.verdict), ["confirm"]);
+    });
+  }
+
+  test("a chained confirm splits first, then blocks unattended when run alone", () => {
+    const chained = records({ tool_name: "Bash", tool_input: { command: "mkdir -p out && chmod 777 out" } }, ON);
+    assert.ok(isSplit(chained), chained.stderr);
+    assert.deepEqual(chained.recs.map((x) => x.verdict), ["redirected"]);
+    const alone = records({ tool_name: "Bash", tool_input: { command: "chmod 777 out" } }, ON);
+    assert.ok(isUnattended(alone, /world-writable/i), alone.stderr);
+  });
+
+  test("redirects and blocks are unchanged", () => {
+    assert.ok(isRedirect(records({ tool_name: "Bash", tool_input: { command: "env" } }, ON)));
+    const stop = records({ tool_name: "Bash", tool_input: { command: "rm -rf /" } }, ON);
+    assert.match(stop.stderr, /^\[keel\] BLOCKED: /);
+    assert.deepEqual(stop.recs.map((x) => x.verdict), ["blocked"]);
+  });
+
+  test("a bash.allow entry still exempts the command", () => {
+    withOverlay({ bash: { allow: [{ pattern: "^chmod 777 out$", reason: "my build dir" }] } }, (file) => {
+      const r = records({ tool_name: "Bash", tool_input: { command: "chmod 777 out" } }, { ...ON, KEEL_POLICY_FILE: file });
+      assert.ok(isAllow(r));
+    });
+  });
+
+  test("KEEL_GUARD_OFF=1 still allows everything", () => {
+    const r = records({ tool_name: "Bash", tool_input: { command: "chmod 777 out" } }, { ...ON, KEEL_GUARD_OFF: "1" });
+    assert.ok(isAllow(r));
+  });
+});
+
+/**
  * An environment dump is redirected, not asked about. A four-week audit of one
  * user's auto-mode sessions found this rule behind most of the guard's asks,
  * nearly all of them `env` inside a grep pattern. A confirm stops the human; a

@@ -199,13 +199,29 @@ it, so this is a seatbelt against accidents, not a defence against an agent set 
 it. An empty or missing list keeps the ask. `gh gist create` always asks, because a gist can
 be public whoever owns it.
 
+For a run you won't be there to answer, launch with `KEEL_GUARD_UNATTENDED=1 claude`.
+Every point where the guard would ask you then blocks instead: shell-command asks,
+`paths.confirmRead` and `paths.confirmWrite`, and edits or shell writes to your policy
+overlay. The block's reason tells the agent to skip that step, list it in its final report
+with the command or path, and carry on with other work; that part is instruction text the
+agent reads, while the block itself is enforced. The step doesn't run, so this is stricter
+than an ask, never looser. A chained ask is split first, so only the gated command gets
+skipped. Only the value `1` turns it on, and the guard never infers it from Claude Code's
+permission mode. Set it for one launch rather than in `settings.json`'s `env` block, which
+would make every session unattended. Each skipped step is logged with the verdict
+`unattended` and the rule's reason, so in the morning
+`grep '"verdict":"unattended"' ~/.claude/keel/activity/security-*.jsonl` lists them
+(the directory is `$KEEL_ACTIVITY_DIR` if you set one), each with its time, tool, the
+command or path, and the session's first 8 characters. Blocks, redirects and `bash.allow`
+work as before, and `KEEL_GUARD_OFF=1` still turns the whole guard off.
+
 An agent that edits a file through the shell (`sed -i`, a `python - <<EOF` script)
 puts the new text in the command, so a test that mentions an attack shape gets asked
 about. The guard can't tell that apart from the real thing, so the fix is instruction
 text. `keel doctor` checks your global CLAUDE.md for a paragraph that mentions the Edit
 or Write tool together with `sed` or heredocs, and counts how many of the guard's
 shell-command asks in the last 7 days were shaped like `sed -i` or a heredoc script
-(heredoc bodies, such as commit messages, aren't read). It is a text match and a count by
+(an `unattended` block counts as the ask it replaced; heredoc bodies, such as commit messages, aren't read). It is a text match and a count by
 command shape, advisory only; `KEEL_EDIT_CHECK_OFF=1` turns it off.
 
 Those exfiltration rules are why this exists rather than deferring to

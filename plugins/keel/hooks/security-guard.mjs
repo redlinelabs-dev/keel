@@ -165,6 +165,30 @@ function ask(message) {
   process.exit(0);
 }
 
+/**
+ * Every point that would ask comes through here. In an unattended run
+ * (ADR-0006) nobody can answer: on 2026-12-03 one confirm held an overnight
+ * run for seven hours. So when the owner launched the session with
+ * KEEL_GUARD_UNATTENDED=1 (only "1", and never inferred from Claude Code's
+ * permission mode), the ask becomes a block that tells the agent to skip the
+ * step and report it, logged `unattended` with the rule's reason. The step
+ * is not run: unattended is stricter than a confirm, never looser.
+ */
+function confirm(reason, message, subject) {
+  if (process.env.KEEL_GUARD_UNATTENDED === "1") {
+    record("unattended", reason, subject);
+    process.stderr.write(
+      `[keel] UNATTENDED: ${reason}\n\n` +
+        `This step needs the owner's approval, and this is an unattended run (KEEL_GUARD_UNATTENDED=1), so nobody can give it.\n` +
+        `Skip this step. Don't retry it in another form. Add it to the list of skipped steps in your final report, with the command or path and this reason, then carry on with the rest of the work.\n` +
+        `Subject: ${String(subject ?? "").slice(0, 300)}\n`,
+    );
+    process.exit(2);
+  }
+  record("confirm", reason, subject);
+  ask(message);
+}
+
 if (process.env.KEEL_GUARD_OFF === "1") allow();
 
 let input;
@@ -608,12 +632,13 @@ function checkPath(filePath) {
   // so a link aliasing the policy file is caught too.
   const policyReal = canonicalPath(USER_POLICY);
   if (tool !== "Read" && (abs === resolve(expandHome(USER_POLICY)) || real === policyReal)) {
-    record("confirm", "edit of the guard's own policy", abs);
-    ask(
+    confirm(
+      "edit of the guard's own policy",
       `[keel] Editing keel's security policy:\n\n  ${abs}\n\n` +
         `This file is the guard's master switch — an allow rule here exempts\n` +
         `commands from every shipped protection. If you asked for this change,\n` +
         `approve it; if you didn't, deny it.`,
+      abs,
     );
   }
 
@@ -626,13 +651,14 @@ function checkPath(filePath) {
   // mechanism. A glob the user moved into their overlay's confirmRead turns
   // the shipped block into a prompt; writes to the same material stay blocked.
   if (tool === "Read" && hit(p.confirmRead)) {
-    record("confirm", "read of protected material", abs);
-    ask(
+    confirm(
+      "read of protected material",
       `[keel] Reading protected material:\n\n  ${abs}\n\n` +
         `Whatever is read lands in the transcript, which is sent to the model\n` +
         `provider — reading a secret is the first half of leaking it. You put\n` +
         `these files in ask-mode deliberately; if you didn't ask for this read,\n` +
         `deny it.`,
+      abs,
     );
   }
 
@@ -663,12 +689,13 @@ function checkPath(filePath) {
     block("read-only path", abs);
   }
   if (hit(p.confirmWrite)) {
-    record("confirm", "write to protected path", abs);
-    ask(
+    confirm(
+      "write to protected path",
       `[keel] Writing to a protected path:\n\n  ${abs}\n\n` +
         `Files here are load-bearing for security or identity — a bad write is\n` +
         `recoverable, but usually only after something else has already gone\n` +
         `wrong. If you didn't ask for this write, deny it.`,
+      abs,
     );
   }
 }
@@ -1049,8 +1076,8 @@ if (tool === "Bash") {
       /\b(?:node|deno|bun|python[0-9.]*|ruby|perl|php|ex|ed|vim?|awk|xargs|env|eval|source)\b/i;
     const mentioned = mentions.some((p) => scanned.includes(p));
     if (mentioned && (writeShape.test(scanned) || interpreter.test(scanned))) {
-      record("confirm", "shell write to the guard's own policy", raw);
-      ask(
+      confirm(
+        "shell write to the guard's own policy",
         `[keel] This command writes to keel's security policy:\n\n  ${canonical}\n\n` +
           `That file is the guard's master switch — an allow rule written there\n` +
           `exempts commands from every shipped protection, permanently and\n` +
@@ -1059,6 +1086,7 @@ if (tool === "Bash") {
           `write here is how a compromised session takes its seatbelt off.\n` +
           `This confirmation cannot be exempted by the overlay, because the\n` +
           `overlay is the thing being edited.`,
+        raw,
       );
     }
   }
@@ -1123,8 +1151,7 @@ if (tool === "Bash") {
             `Command: ${raw.slice(0, 300)}`,
         );
       }
-      record("confirm", r.reason, raw);
-      ask(`[keel] ${r.reason}\n\nCommand: ${raw.slice(0, 300)}\n\nProceed?`);
+      confirm(r.reason, `[keel] ${r.reason}\n\nCommand: ${raw.slice(0, 300)}\n\nProceed?`, raw);
     }
   }
   for (const r of compile(policy.bash?.alert)) {
