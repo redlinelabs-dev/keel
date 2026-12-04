@@ -156,9 +156,12 @@ you. `git push && gh pr create` used to hold the push behind the PR's ask. Separ
 inside quotes, `$( )`, backticks, a comment, a heredoc body, a stripped commit message or
 PR title and body, or a compound command (a loop, `if`, `case`, a `{ }` group or a `( )`
 subshell) don't count, and neither do a pipe or a lone `&`, because the pipe is often the
-danger itself. A confirm rule with `"noChainSplit": true` always asks instead; the shipped
-rule for sourcing a secrets file and then sending an authenticated request has it, because
-the chain is the shape it catches. The split is logged as `redirected`, and `bash.allow`
+danger itself. A confirm rule with `"noChainSplit": true` always confirms instead. Eight
+shipped rules have it, because their terms can sit in separate chained commands, so no
+piece of a split would match: sourcing a secrets file and then sending an authenticated
+request (the chain is the shape it catches), reading an MCP server's credentials, sending
+command-substituted secrets, the three that render or archive key and credential material,
+and the two that catch an interpreter naming key or credential paths. The split is logged as `redirected`, and `bash.allow`
 exempts a chained command like any other.
 
 Piping a script from `curl` or `wget` straight into `sh`, `bash`, `zsh`, `python` or

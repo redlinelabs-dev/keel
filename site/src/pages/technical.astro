@@ -53,8 +53,10 @@ import Base from "../layouts/Base.astro";
             newline, is redirected to run alone, so the prompt holds back only it. Pipes,
             a lone <code>&amp;</code>, quoted text and compound commands (loops,
             <code>if</code>, <code>{ }</code>, <code>( )</code>) don't split. A confirm
-            rule marked <code>noChainSplit</code> always prompts; the shipped
-            source-a-secrets-file-then-send rule is.</li>
+            rule marked <code>noChainSplit</code> always confirms. Eight shipped rules
+            are, because their terms can sit in separate chained commands: the
+            source-a-secrets-file-then-send rule, the MCP credentials read, the
+            command-substituted secret, and the key and credential material rules.</li>
             <li><strong>Unguarded variable deletes.</strong> A redirect, too:
             <code>rm -r</code> or <code>rm -f</code> where a command starts, on a path with
             <code>$NAME</code> or <code>$&#123;NAME&#125;</code> in it, is refused with the rewrite
