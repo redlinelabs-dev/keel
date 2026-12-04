@@ -1984,7 +1984,9 @@ async function cmdDoctor(argv = []) {
  * sample, not a proof of equivalence: a rule broader than the shipped one
  * (all of curl, say) is flagged too, which is why removal needs a yes and the
  * report names each rule by its own reason. bash.confirm and bash.allow are
- * never read here; redirects run before confirms, so a confirm copy is inert.
+ * never read here. A confirm that matches wins over a redirect, so a confirm
+ * copy turns the shipped redirect back into a confirm; this check doesn't
+ * name those.
  *
  * Removal is on consent only: --clean-overlay yes, or a yes at a terminal.
  * A dated copy of the overlay is written first and the undo is printed.

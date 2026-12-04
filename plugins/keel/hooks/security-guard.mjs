@@ -1117,42 +1117,57 @@ if (tool === "Bash") {
   // that names it best; before confirm, because a protected deletion is a stop.
   checkDeletion(scanned, raw);
 
+  // The confirm rule that gates this command, if any: the first that matches
+  // and whose skip predicate doesn't apply. Found before the redirects,
+  // because a confirm with no safe rewrite wins over one: since #34 a secret
+  // file piped to curl matched the upload redirect first, and ADR-0006 keeps
+  // secret-file-to-network a confirm. Skips are logged only once no redirect
+  // fires, as before.
+  let gate = null;
+  const skipped = [];
+  for (const r of compile(policy.bash?.confirm)) {
+    if (!r.re.test(scanned)) continue;
+    if (r.skipWhenGitTracked && onlyTrackedEnvFiles(raw)) {
+      skipped.push("a plain read of .env files tracked by git, not ignored, and identical to the remote's copy");
+      continue;
+    }
+    if (r.skipWhenOwnersListed) {
+      const owners = prToListedOwners(raw);
+      if (owners) {
+        skipped.push(`a pull request to a repo owned by ${owners.join(", ")}, listed in github.owners in your policy overlay`);
+        continue;
+      }
+    }
+    gate = r;
+    break;
+  }
+
   // A redirect refuses and names the safe form, so the agent retries without
   // the human (ADR-0006). After the stops, so a catastrophe is reported as
-  // one; before confirm, because a command with a safe form is never offered
-  // to the human in its dangerous one.
-  for (const r of compile(policy.bash?.redirect)) {
-    if (r.re.test(scanned)) {
-      record("redirected", r.reason, raw);
-      redirect(r.reason, `Command: ${raw.slice(0, 300)}`);
+  // one; skipped when a confirm gates the command, because a rewrite can't
+  // answer what only the owner can.
+  if (!gate) {
+    for (const r of compile(policy.bash?.redirect)) {
+      if (r.re.test(scanned)) {
+        record("redirected", r.reason, raw);
+        redirect(r.reason, `Command: ${raw.slice(0, 300)}`);
+      }
     }
   }
 
-  for (const r of compile(policy.bash?.confirm)) {
-    if (r.re.test(scanned)) {
-      if (r.skipWhenGitTracked && onlyTrackedEnvFiles(raw)) {
-        record("allowed", "a plain read of .env files tracked by git, not ignored, and identical to the remote's copy", raw);
-        continue;
-      }
-      if (r.skipWhenOwnersListed) {
-        const owners = prToListedOwners(raw);
-        if (owners) {
-          record("allowed", `a pull request to a repo owned by ${owners.join(", ")}, listed in github.owners in your policy overlay`, raw);
-          continue;
-        }
-      }
-      // A confirm holds back only its own command (ADR-0006). Before any
-      // other conversion of the confirm, so only the gated step waits.
-      if (!r.noChainSplit && chainsCommands(normalised)) {
-        record("redirected", `run alone: ${r.reason}`, raw);
-        redirect(
-          `${r.reason}. This command is chained (&&, ||, ; or a newline), so the confirm would hold back the whole chain.`,
-          `Rewrite and retry: run the other commands as their own Bash calls first, then run the gated command alone, so only it waits for approval.\n` +
-            `Command: ${raw.slice(0, 300)}`,
-        );
-      }
-      confirm(r.reason, `[keel] ${r.reason}\n\nCommand: ${raw.slice(0, 300)}\n\nProceed?`, raw);
+  for (const why of skipped) record("allowed", why, raw);
+  if (gate) {
+    // A confirm holds back only its own command (ADR-0006). Before any
+    // other conversion of the confirm, so only the gated step waits.
+    if (!gate.noChainSplit && chainsCommands(normalised)) {
+      record("redirected", `run alone: ${gate.reason}`, raw);
+      redirect(
+        `${gate.reason}. This command is chained (&&, ||, ; or a newline), so the confirm would hold back the whole chain.`,
+        `Rewrite and retry: run the other commands as their own Bash calls first, then run the gated command alone, so only it waits for approval.\n` +
+          `Command: ${raw.slice(0, 300)}`,
+      );
     }
+    confirm(gate.reason, `[keel] ${gate.reason}\n\nCommand: ${raw.slice(0, 300)}\n\nProceed?`, raw);
   }
   for (const r of compile(policy.bash?.alert)) {
     if (r.re.test(scanned)) record("alert", r.reason, raw);

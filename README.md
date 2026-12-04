@@ -128,11 +128,13 @@ that the compose rule now lets `--services` through as it did `--quiet`:
 
 The first two reasons tell the agent to stop and ask you when the data really is a
 credential or a file that has to leave the machine; a reason is text the agent reads, so
-that part is instruction, not enforcement. A command that matches one of these and an ask
-rule (`cat .env | curl -d @- …`) is redirected, since redirects run first.
+that part is instruction, not enforcement. A command that also matches a confirm rule has
+no safe rewrite, so the confirm wins: `cat .env | curl -d @- …` and `curl -d "$(cat .env)" …`
+are confirmed as a secret file sent to the network, not redirected.
 
-`bash.redirect` is checked after the blocks (`bash.blocked` and protected deletions) and
-before `bash.confirm`. A redirect exits like a block, with `REDIRECTED` and the reason on
+`bash.redirect` is checked after the blocks (`bash.blocked` and protected deletions), and
+only when no `bash.confirm` rule matches the command (a confirm skipped for a tracked `.env`
+or a listed owner doesn't count). A redirect exits like a block, with `REDIRECTED` and the reason on
 stderr, and the guard's log records the verdict `redirected`. Your overlay can add
 redirects of its own, each a `pattern` and a `reason` that names the safe form.
 
