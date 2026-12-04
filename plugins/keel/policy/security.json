@@ -62,23 +62,23 @@
         "reason": "May dump the whole environment, including any secrets in it: env or printenv right before |, > or the end, behind a wrapper (ssh, timeout, docker exec, a { } group), from a path, or as an argument. Rewrite and retry: to read one variable, name it: printf '%s\\n' \"$HOME\", run on the far side of ssh or docker exec the same way. To list variable names without values, in bash: compgen -e. In a search pattern write [e]nv. If env here is a file or directory rather than the command, write it as ./env or env/. Never dump the environment."
       },
       {
+        "pattern": "\\b(?:curl|wget)\\b[^|]*\\|\\s*(?:sudo\\s+)?(?:sh|bash|zsh)\\b(?!(?:\\s+-[a-z]+)*\\s+-[a-z]*c)",
+        "reason": "Pipes a downloaded script straight into a shell, which runs it unread. Rewrite and retry: download it to a file in the scratchpad (curl -fsSL -o \"$DIR/install.sh\" <url>), read it, then run the file (bash \"$DIR/install.sh\"). If the script does something you did not expect, stop and tell the user instead of running it."
+      },
+      {
+        "pattern": "\\b(?:curl|wget)\\b[^|]*\\|\\s*(?:sudo\\s+)?python[0-9.]*\\b(?!(?:\\s+-[a-z]+)*\\s+-[a-z]*[cm]|(?:\\s+-[a-z]+)*\\s+[^\\s\\-;&|)])",
+        "reason": "Pipes a downloaded script straight into python, which runs it unread. Rewrite and retry: download it to a file in the scratchpad (curl -fsSL -o \"$DIR/install.py\" <url>), read it, then run the file (python3 \"$DIR/install.py\"). To parse downloaded data rather than run it, give the program inline: python3 -I -c '...'. If the script does something you did not expect, stop and tell the user instead of running it."
+      },
+      {
+        "pattern": "\\b(?:curl|wget)\\b[^|]*\\|\\s*(?:sudo\\s+)?perl\\b(?!(?:\\s+-[a-z]+)*\\s+-[a-z]*e|(?:\\s+-[a-z]+)*\\s+[^\\s\\-;&|)])",
+        "reason": "Pipes a downloaded script straight into perl, which runs it unread. Rewrite and retry: download it to a file in the scratchpad (curl -fsSL -o \"$DIR/install.pl\" <url>), read it, then run the file (perl \"$DIR/install.pl\"). To filter downloaded data rather than run it, give the program inline: perl -ne '...'. If the script does something you did not expect, stop and tell the user instead of running it."
+      },
+      {
         "pattern": "(?:^|[\\n;&|({`]|\\b(?:do|then|else|xargs|sudo|exec)(?:\\s+-\\S+)*\\s)\\s*rm\\s+(?:-{1,2}[a-z][\\w-]*\\s+)*(?:-[a-z]*[rf][a-z]*|--recursive|--force)\\b[^\\n;&|]*\\$(?:[a-z_]|\\{[a-z_]\\w*\\})",
         "reason": "rm -r/-f on a path built from a variable that could be empty, which widens the delete: rm -rf \"$DIR/x\" with DIR empty removes /x. Rewrite and retry with each variable guarded as \"${VAR:?}\" (rm -rf \"${DIR:?}/x\"), so an empty one stops the command, or with a literal path."
       }
     ],
     "confirm": [
-      {
-        "pattern": "\\b(?:curl|wget)\\b[^|]*\\|\\s*(?:sudo\\s+)?(?:sh|bash|zsh)\\b(?!(?:\\s+-[a-z]+)*\\s+-[a-z]*c)",
-        "reason": "Piping a remote script directly into a shell (remote code execution)"
-      },
-      {
-        "pattern": "\\b(?:curl|wget)\\b[^|]*\\|\\s*(?:sudo\\s+)?python[0-9.]*\\b(?!(?:\\s+-[a-z]+)*\\s+-[a-z]*[cm]|(?:\\s+-[a-z]+)*\\s+[^\\s\\-;&|)])",
-        "reason": "Piping a remote script directly into a shell (remote code execution)"
-      },
-      {
-        "pattern": "\\b(?:curl|wget)\\b[^|]*\\|\\s*(?:sudo\\s+)?perl\\b(?!(?:\\s+-[a-z]+)*\\s+-[a-z]*e|(?:\\s+-[a-z]+)*\\s+[^\\s\\-;&|)])",
-        "reason": "Piping a remote script directly into a shell (remote code execution)"
-      },
       {
         "pattern": "(?:^|\\n)(?:(?!\\b(?:curl|wget)\\b)[^\\n])*\\b(?:curl|wget)\\b(?:(?!\\s[\\\"']?(?:-d|--data|--json|-T|--upload-file|(?:-F[\\\"']?[ \\t]*|--form(?:-string)?(?:=|[ \\t]+))(?=(?![\\\"']?[a-z][\\w+.-]*://)(?:\\\"[^\\\"=\\n]*\\\"|'[^'=\\n]*'|\\([^()=\\n]*\\)|\\\\[^\\n]|[^\\s\\\"'=\\\\(])*(?:[\\\"'][^\\\"'=\\n]*)?=)|--post-(?:data|file)|--body-(?:data|file)))[^\\n])*\\s[\\\"']?(?:-d|--data|--json|-T|--upload-file|(?:-F[\\\"']?[ \\t]*|--form(?:-string)?(?:=|[ \\t]+))(?=(?![\\\"']?[a-z][\\w+.-]*://)(?:\\\"[^\\\"=\\n]*\\\"|'[^'=\\n]*'|\\([^()=\\n]*\\)|\\\\[^\\n]|[^\\s\\\"'=\\\\(])*(?:[\\\"'][^\\\"'=\\n]*)?=)|--post-(?:data|file)|--body-(?:data|file))[^\\n]*(?:\\.env|id_rsa|id_ed25519|\\.aws/credentials|\\.ssh/|secret|token|password|\\.pem)",
         "reason": "Possible credential exfiltration over HTTP"

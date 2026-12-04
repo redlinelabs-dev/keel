@@ -1,5 +1,5 @@
 ---
-description: Walk a machine through keel's configuration conversationally — device name, memory backend, recommended settings, PATH — by driving the keel CLI, so a Claude Code session produces the exact same result as running the CLI by hand. Use when the user asks to set up keel, configure keel, wire memory or a network backend, finish a fresh install, add keel to PATH, or check a new machine — "set up keel", "configure this machine", "wire up my notes", "finish setting up keel".
+description: Walk a machine through keel's configuration conversationally — device name, memory backend, recommended settings, GitHub owners for the guard, PATH — by driving the keel CLI, so a Claude Code session produces the exact same result as running the CLI by hand. Use when the user asks to set up keel, configure keel, wire memory or a network backend, finish a fresh install, add keel to PATH, or check a new machine — "set up keel", "configure this machine", "wire up my notes", "finish setting up keel".
 ---
 
 # Setup — the CLI experience, driven from a session
@@ -19,7 +19,9 @@ so, which makes this safe to run any time as a check-up.
 - **Never destructive.** Never runs `install.sh`'s reset path, never moves or
   deletes an existing config. Writes are the `KEEL_*` keys keel owns, plus —
   only through `keel settings --yes`, after showing every rule — the
-  `permissions` entries the user approves.
+  `permissions` entries the user approves, plus — only through
+  `keel setup --github-owners yes`, after showing the list — the owners added
+  to `github.owners` in the guard's policy overlay.
 - **Existing values are reported, not overwritten** — changed only on request.
 - **Name every write before it happens**, and **let the CLI do the writing.**
   Flags in, keel's idempotent writes out.
@@ -81,16 +83,27 @@ so, which makes this safe to run any time as a check-up.
 5. **Recommended settings.** Show `keel settings --list` — every rule with its
    reason. If the user wants them: `keel settings --yes` (appends only; say so).
 
-6. **PATH** (offer). By design the `keel` binary is on the *Bash tool's* PATH,
+6. **GitHub owners** (offer). The guard lets `gh pr create` through without a
+   prompt when the PR goes to a repo owned by someone on `github.owners` in the
+   policy overlay. Run `keel setup --non-interactive --skip memory,reflect`: its
+   *GitHub owners* section shows the list already there and the login and orgs
+   `gh` reports, and writes nothing. Show the user what it would add and ask.
+   On a yes: `keel setup --non-interactive --skip memory,reflect --github-owners yes`
+   (adds only names not already listed, backs the overlay up first). If it says
+   `gh` is missing or not signed in, relay the by-hand recipe it prints; don't
+   sign in on the user's behalf. Removing an owner is a hand edit of the
+   overlay, which the guard asks about; say so rather than doing it.
+
+7. **PATH** (offer). By design the `keel` binary is on the *Bash tool's* PATH,
    so Claude can already run it — the user does **not** need it on their shell
    PATH for anything in a session to work. If they'd like to run `keel` in their
    own terminal, offer `keel link` (adds a shim to `~/.local/bin`; `--dir` to
    choose elsewhere). Frame it as convenience, not a requirement.
 
-7. **Migrate** — only if doctor or the conversation reveals a displaced old
+8. **Migrate** — only if doctor or the conversation reveals a displaced old
    config from a reset. Default is none; `keel migrate` stays available forever.
 
-8. **Verify and hand off.** `keel doctor` must exit 0; if it doesn't, fix or
+9. **Verify and hand off.** `keel doctor` must exit 0; if it doesn't, fix or
    plainly report what's left. Note that newly installed plugins and MCP servers
    load at session start — the user should restart Claude Code (or
    `/reload-plugins`) to pick up the notes bridge. Close by pointing at the

@@ -83,8 +83,7 @@ break your workflow is a guard you'll eventually disable.
 
 Blocks irreversible catastrophe — recursive deletes of the filesystem root or a
 system directory, `mkfs`, raw writes to block devices, fork bombs — and asks before
-exfiltration-shaped commands: piping a remote script into a shell, uploading a
-credential file over HTTP, copying an ssh key to a remote host, force pushes,
+exfiltration-shaped commands: uploading a credential file over HTTP, copying an ssh key to a remote host, force pushes,
 publishing local content to a gist.
 
 An environment dump is redirected instead of asked about: the guard refuses the command
@@ -118,6 +117,13 @@ before `bash.confirm`. A redirect exits like a block, with `REDIRECTED` and the 
 stderr, and the guard's log records the verdict `redirected`. Your overlay can add
 redirects of its own, each a `pattern` and a `reason` that names the safe form.
 
+Piping a script from `curl` or `wget` straight into `sh`, `bash`, `zsh`, `python` or
+`perl` is redirected too: download it to a file, read it, then run the file. This one
+moves the check rather than keeping it with you. You used to be asked, and those asks
+were mostly approved unread; now the agent reads the script, and nothing guards running
+the downloaded file. Shapes that read the download as data pass (`python3 -c`,
+`python3 -m`, `perl -e`, `bash -c`, or a script file named as an argument).
+
 Printing a `.env` or `.env.<suffix>` file with a reader such as `cat`, `grep` or `less`
 asks; templates (`.env.example`, `.sample`, `.template`, `.dist`) pass. The ask is skipped
 for one shape: the whole command is a single `cat`, `head`, `tail`, `grep`, `nl`, `tac`,
@@ -137,7 +143,10 @@ fetch off; `KEEL_TRACKED_ENV_OFF=1` turns the skip off. The Read tool is not gat
 
 `gh pr create` asks unless the pull request goes to a repo whose owner you listed under
 `github.owners` in your policy overlay (`{ "github": { "owners": ["you", "your-org"] } }`,
-compared without regard to case). Draft or not makes no difference. The ask is skipped only
+compared without regard to case). `keel setup` can fill the list: with `gh` installed and
+signed in, it asks `gh` for your login and orgs, shows them, and adds the ones not yet
+listed after you say yes. That is setup's network call; the guard itself only reads the
+list. Draft or not makes no difference. The ask is skipped only
 when the whole command is one `gh pr create` with no separator, pipe, redirect, variable or
 substitution outside its quoted title and body; every URL `git remote -v` prints is a
 `github.com` URL with a listed owner; and any `-R`/`--repo`, `GH_REPO` or `gh-resolved`
@@ -356,6 +365,9 @@ keel settings  recommended posture, each rule explained and linked
 keel setup     names this machine and wires the adapters, writing to
                settings.json, the one user-level file Claude Code reads
                (--device <name> sets the activity-log device non-interactively)
+               with gh signed in, it also shows your GitHub login and orgs
+               and adds them to github.owners in your policy overlay on a
+               yes (--github-owners yes; backs the overlay up first)
 keel update    pull the latest keel + any installed bridge plugins
                (the update slice of install.sh; the script stays the
                 full-ceremony path for backup, reset, and first install)
