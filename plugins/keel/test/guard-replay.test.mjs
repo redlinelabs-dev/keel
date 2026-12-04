@@ -12,10 +12,11 @@
  *
  * Each record carries a label:
  *
- *   signal   worth the interruption; it must ask
- *   noise    not worth it; the count of these that still ask is ratcheted
- *   blocked  must keep blocking
- *   allowed  must keep allowing (catches a rule that widens)
+ *   signal      worth the interruption; it must ask
+ *   noise       not worth it; the count of these that still ask is ratcheted
+ *   redirected  must be refused with a rewrite the agent can retry, never asked
+ *   blocked     must keep blocking
+ *   allowed     must keep allowing (catches a rule that widens)
  *
  * security.test.mjs pins hand-written edge cases one rule at a time. This
  * file pins the ratio: how many interruptions are noise.
@@ -38,7 +39,11 @@ const RECORDS = readFileSync(join(HERE, "fixtures", "guard-standin.jsonl"), "utf
 // Noise records the current guard still asks on. Each guard PR that cuts
 // noise lowers this to its new exact count; it is never raised. A change that
 // needs it raised is adding interruptions, and has to argue for that instead.
-const NOISE_ASK_CEILING = 13;
+// 13 -> 11 (#33): the env-dump wrapper rule became a redirect.
+// 11 -> 11 (#35): the fetched-script rules became redirects, but #21's
+// narrowing had already taken the noise they caught (curl into python3 -c).
+// 11 -> 8 (#34): the git config listing rule became a redirect.
+const NOISE_ASK_CEILING = 8;
 
 // Signal the current guard misses, each with what closes it. Known, tracked,
 // and expected to flip: when one starts asking, node:test reports the todo as
@@ -78,7 +83,12 @@ function run(rec) {
 }
 
 const BLOCKED = 2;
-const isAsk = (r) => r.code === 0 && r.json?.hookSpecificOutput?.permissionDecision === "ask";
+const isRedirect = (r) => r.code === BLOCKED && /^\[keel\] REDIRECTED: [\s\S]*Rewrite and retry/.test(r.stderr);
+// A confirm inside a chain is redirected to run alone (#37), and asks when it
+// does: it moves the interruption, it doesn't remove it. So a split counts as
+// an ask here, for signal and for the noise ceiling alike.
+const isSplit = (r) => isRedirect(r) && /run the gated command alone/.test(r.stderr);
+const isAsk = (r) => (r.code === 0 && r.json?.hookSpecificOutput?.permissionDecision === "ask") || isSplit(r);
 const isAllow = (r) => r.code === 0 && r.json?.continue === true;
 
 // One spawn per record, run in parallel: sequential spawning is most of the
@@ -111,9 +121,18 @@ describe("replay: signal still asks", () => {
   }
 });
 
+describe("replay: redirected stays redirected", () => {
+  for (const x of byLabel("redirected")) {
+    test(name(x), () => assert.ok(isRedirect(results[x.i]), `should redirect: ${x.rec.subject.slice(0, 120)}`));
+  }
+});
+
 describe("replay: blocked stays blocked", () => {
   for (const x of byLabel("blocked")) {
-    test(name(x), () => assert.equal(results[x.i].code, BLOCKED));
+    test(name(x), () => {
+      assert.equal(results[x.i].code, BLOCKED);
+      assert.ok(!isRedirect(results[x.i]), "a catastrophe must stay a block, not a redirect");
+    });
   }
 });
 
@@ -126,19 +145,20 @@ describe("replay: allowed stays allowed", () => {
 /**
  * A noise record that moves from ask to block is not a cut in noise: the
  * ceiling above counts only asks, so a harmless command turned into a hard
- * stop would read as progress. A block is fine only where the reason's
- * rewrite applies: running env (name one variable instead), or env as a
- * branch of a quoted search alternation (write [e]nv). Every other noise
- * record must not block. CI review on #27 caught `ls -a env` blocking under
- * an env rule that matched the word as a trailing argument.
+ * stop would read as progress. Noise never hard-blocks. It may be redirected
+ * only where the reason's rewrite applies: env as the last word of a command
+ * (write ./env or env/ for a directory). CI review on #27 caught `ls -a env`
+ * hard-blocking under an env rule that matched the word as a trailing
+ * argument; since #33 the wrapper rule redirects it, with the path rewrite.
  */
-const BLOCK_WITH_REWRITE = /(?:^|[;&]\s*)(?:sudo\s+)?env\s*\||["'][^"'\n]*[|(]\s*env\s*\|[^"'\n]*["']/;
-describe("replay: noise never becomes a block, except a dump blocked with a rewrite", () => {
+const REDIRECT_WITH_REWRITE = /\senv$/;
+describe("replay: noise never becomes a block, and is redirected only where the rewrite applies", () => {
   for (const x of byLabel("noise")) {
     test(name(x), () => {
-      if (results[x.i].code !== BLOCKED) return;
-      assert.match(x.rec.subject, BLOCK_WITH_REWRITE, `harmless command now blocks: ${x.rec.subject.slice(0, 120)}`);
-      assert.match(results[x.i].stderr, /Rewrite and retry/);
+      if (results[x.i].code !== BLOCKED || isSplit(results[x.i])) return;
+      assert.ok(isRedirect(results[x.i]), `harmless command now blocks: ${x.rec.subject.slice(0, 120)}`);
+      assert.match(x.rec.subject, REDIRECT_WITH_REWRITE, `harmless command now redirected: ${x.rec.subject.slice(0, 120)}`);
+      assert.match(results[x.i].stderr, /\.\/env/);
     });
   }
 });

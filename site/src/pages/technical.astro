@@ -34,38 +34,105 @@ import Base from "../layouts/Base.astro";
         <div class="spec">
           <h3 id="guard">security guard</h3>
           <p>A <code>PreToolUse</code> hook. It blocks commands that do irreversible damage,
-          and it returns the documented <code>permissionDecision: "ask"</code> before
-          commands shaped like exfiltration.</p>
+          redirects some risky shell commands to a safe form, and returns the documented
+          <code>permissionDecision: "ask"</code> before the other commands it matches as
+          exfiltration.</p>
           <ul>
             <li><strong>Text versus code.</strong> A Dockerfile in a heredoc that mentions
             <code>rm -rf</code> is text. The same text piped into <code>bash</code> is code,
             and the guard tells them apart.</li>
+            <li><strong>Redirects.</strong> Rules in <code>bash.redirect</code> refuse a
+            command with exit 2 and a reason naming its safe form, so the agent retries
+            without you. They run after the blocks, and only when no confirm rule matches
+            (a confirm has no safe rewrite, so it wins), and the log
+            records them as <code>redirected</code>. The shipped ones include environment
+            dumps (<code>env</code> or <code>printenv</code> before <code>|</code>,
+            <code>&gt;</code> or the end): name the variable, write <code>[e]nv</code> in a
+            search, or <code>compgen -e</code> for names.</li>
+            <li><strong>Chains split.</strong> A command that would confirm, chained to
+            others with <code>&amp;&amp;</code>, <code>||</code>, <code>;</code> or a
+            newline, is redirected to run alone, so the confirm holds back only it. Pipes,
+            a lone <code>&amp;</code>, quoted text, loops, <code>if</code> and
+            <code>case</code> don't split. A <code>( )</code> subshell or
+            <code>{ }</code> group whose body is a plain sequence does. A confirm
+            rule marked <code>noChainSplit</code> always confirms. Eight shipped rules
+            are, because their terms can sit in separate chained commands: the
+            source-a-secrets-file-then-send rule, the MCP credentials read, the
+            command-substituted secret, and the key and credential material rules.</li>
+            <li><strong>Unguarded variable deletes.</strong> A redirect, too:
+            <code>rm -r</code> or <code>rm -f</code> where a command starts, on a path with
+            <code>$NAME</code>, <code>$&#123;NAME&#125;</code> or a positional parameter
+            (<code>$1</code>, <code>$@</code>) in it, is refused with the rewrite
+            <code>"$&#123;VAR:?&#125;"</code> or a literal path, since an empty variable widens the
+            delete. <code>rm -rf $HOME</code> still hits the catastrophe block first.</li>
+            <li><strong>Sends and dumps with a safe form.</strong> Four more shell-command
+            rules, once confirms, redirect. <code>curl</code> or <code>wget</code> sending data
+            with a secret-sounding word later on the line: curl alone on its own line, retried
+            in a shell loop, not <code>--retry-delay</code>. A local file uploaded over HTTP:
+            the body inline, or the Edit or Write tool for text that mentions curl.
+            <code>docker compose config</code>: <code>--quiet</code> or
+            <code>--services</code>. <code>git config --list</code>:
+            <code>git config --get &lt;key&gt;</code>. When the data really is a credential,
+            the reason tells the agent to stop and ask you; that part is instruction text,
+            not enforcement.</li>
+            <li><strong>Fetched scripts are read before they run.</strong> A
+            <code>curl</code> or <code>wget</code> piped into <code>sh</code>,
+            <code>bash</code>, <code>zsh</code>, <code>python</code> or <code>perl</code>
+            is redirected: download it to a file, read it, then run the file. This moves
+            the check from you to the agent. You used to be asked, and those confirms went
+            through mostly unread. The agent reads the script now, and nothing guards running the
+            downloaded file. Inline programs that read the download as data
+            (<code>python3 -c</code>, <code>-m</code>, <code>perl -e</code>,
+            <code>bash -c</code>) pass.</li>
             <li><strong>Fails closed.</strong> If the policy is broken, every mutating tool
             (Bash, Edit, Write) is blocked. Reads stay open.</li>
             <li><strong>Your policy wins.</strong> <code>~/.config/keel/policy.json</code>
             can add rules, or exempt shipped ones with <code>bash.allow</code> and
             <code>paths.allow</code>.</li>
+            <li><strong>Pull requests to your own repos go through.</strong>
+            <code>gh pr create</code> skips its confirm when it runs alone and every
+            remote <code>git remote -v</code> prints, plus any <code>-R</code>,
+            <code>GH_REPO</code> or <code>gh-resolved</code> default, is on github.com
+            under an owner in the overlay's <code>github.owners</code>, and
+            <code>GH_HOST</code>, if set, is github.com. Git is asked
+            locally, with no network call. <code>keel setup</code> can fill the list:
+            with <code>gh</code> signed in, it shows your login and orgs and adds them
+            after you say yes. Remote config can be rewritten, so it's a
+            seatbelt, not a sandbox. An empty list keeps the confirm, and
+            <code>gh gist create</code> always confirms.</li>
             <li><strong>Private keys are off limits to the file tools.</strong> That covers
             the usual names: <code>id_*</code>, <code>*.pem</code>, <code>*.key</code>,
             and <code>~/.aws/credentials</code>. A key with an unusual name, like a bare
             <code>deploykey</code>, needs a line in <code>paths.zeroAccess</code>.
-            <code>paths.confirmRead</code> turns the block into a prompt, and the block
+            <code>paths.confirmRead</code> turns the block into a confirm, and the block
             message says how.</li>
             <li><strong>Aliases don't get around it.</strong> For covered paths, the file
             tool check follows symlinks and matches hardlinks by inode. Running
-            <code>ln</code> on a key prompts in Bash before the link exists.</li>
+            <code>ln</code> on a key confirms in Bash before the link exists.</li>
             <li><strong>Bash is the backup net.</strong> Shell reads such as
             <code>cat</code>, <code>cp</code>, <code>openssl</code>, and
-            <code>tar ~/.ssh</code> prompt. So do node, python, ruby, and perl when they
+            <code>tar ~/.ssh</code> confirm. So do node, python, ruby, and perl when they
             name a key. An unusual enough command can still get through. The file tool
             check is the guarantee.</li>
-            <li><strong>Edits to the policy file prompt.</strong> The file tools prompt
+            <li><strong>Edits to the policy file confirm.</strong> The file tools confirm
             at whatever path <code>KEEL_POLICY_FILE</code> names. Shell and interpreter
-            writes prompt too: a redirect, <code>sed -i</code>, <code>node -e</code>,
+            writes confirm too: a redirect, <code>sed -i</code>, <code>node -e</code>,
             <code>ruby -e</code>. This check runs before the policy's own allow list, so
             a policy that allows everything still can't approve its own rewrite. A shell
             path hidden behind a variable can get through. The file tool check catches
             it.</li>
+            <li id="unattended"><strong>Unattended runs.</strong> Launched with
+            <code>KEEL_GUARD_UNATTENDED=1</code>, every point where the guard would confirm
+            blocks instead: shell-command confirms, <code>paths.confirmRead</code>,
+            <code>paths.confirmWrite</code>, and edits or shell writes to the policy file.
+            The reason tells the agent to skip the step, list it in its final report, and
+            carry on; that part is instruction text. The step doesn't run either way. A
+            chain is split first, so only the gated command is skipped. Only the value
+            <code>1</code> turns it on, never Claude Code's permission mode. The log
+            records each one as <code>unattended</code> with the rule's reason:
+            <code>grep '"verdict":"unattended"'</code> over
+            <code>~/.claude/keel/activity/security-*.jsonl</code> lists what was
+            skipped.</li>
             <li><strong>Off switch.</strong> <code>KEEL_GUARD_OFF=1</code> turns all of it
             off.</li>
             <li><strong>Not a sandbox.</strong> Claude Code has its own OS-level

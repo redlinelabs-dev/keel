@@ -14,7 +14,7 @@ import "./hermetic.mjs";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync, spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync, copyFileSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync, copyFileSync, symlinkSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -53,8 +53,8 @@ function world(pluginListJson, claudeJson = null) {
   return { root, bin, cfg };
 }
 
-function doctor(w, extraEnv = {}) {
-  return spawnSync(process.execPath, [KEEL, "doctor"], {
+function doctor(w, extraEnv = {}, args = []) {
+  return spawnSync(process.execPath, [KEEL, "doctor", ...args], {
     encoding: "utf-8",
     env: {
       ...process.env,
@@ -186,7 +186,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
     const r = run(null, [["confirm", SED], ["confirm", PY], ["confirm", CAT], ["confirm", "git push --force"]]);
     assert.equal(r.status, 0, r.stdout);
     assert.match(r.line, /edit habit: no paragraph/);
-    assert.match(r.line, /3 of 4 shell-command ask/);
+    assert.match(r.line, /3 of 4 shell-command confirm/);
     assert.match(r.stdout, /Edit files with the Edit and Write tools/);
   });
 
@@ -207,19 +207,33 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
   test("rule present, no shell edits -> green", () => {
     const r = run(RULE, [["confirm", "git push --force"]]);
     assert.match(r.line, /✔.* edit habit: a paragraph/);
-    assert.match(r.line, /0 of 1 shell-command ask/);
+    assert.match(r.line, /0 of 1 shell-command confirm/);
   });
 
   test("rule present, edit-shaped asks continue -> warns without the paragraph", () => {
     const r = run(RULE, [["confirm", SED]]);
     assert.equal(r.status, 0, r.stdout);
-    assert.match(r.line, /those asks continue/);
+    assert.match(r.line, /those confirms continue/);
     assert.doesNotMatch(r.stdout, /a paragraph like this/);
   });
 
   test("only the last 7 days of asks count, and only asks", () => {
     const r = run(null, [["confirm", SED, 8], ["blocked", SED], ["alert", PY], ["confirm", "ls"]]);
-    assert.match(r.line, /0 of 1 shell-command ask/);
+    assert.match(r.line, /0 of 1 shell-command confirm/);
+  });
+
+  test("a redirected record is read without error and is not counted as an ask", () => {
+    const r = run(null, [["redirected", SED], ["redirected", "env"], ["confirm", "ls"]]);
+    assert.equal(r.status, 0, r.stdout);
+    assert.match(r.line, /0 of 1 shell-command confirm/);
+  });
+
+  // An unattended record is a confirm nobody could answer (#40): the step was
+  // skipped, so an edit-shaped one is the habit costing a night's work.
+  test("an unattended record is read without error and counts as the ask it replaced", () => {
+    const r = run(null, [["unattended", SED], ["unattended", "chmod 777 out"], ["confirm", "ls"]]);
+    assert.equal(r.status, 0, r.stdout);
+    assert.match(r.line, /1 of 3 shell-command confirm/);
   });
 
   test("a rule must name the tool and the shell shape in one paragraph", () => {
@@ -229,7 +243,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
 
   test("sed without -i and a heredoc to git are not shell edits", () => {
     const r = run(null, [["confirm", "echo x | sed 's/a/b/'"], ["confirm", "git commit -F- <<'EOF'\nm\nEOF"]]);
-    assert.match(r.line, /0 of 2 shell-command ask/);
+    assert.match(r.line, /0 of 2 shell-command confirm/);
   });
 
   test("a heredoc that is a commit message, a PR body, a bare cat or a herestring is not counted", () => {
@@ -239,7 +253,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "python3 <<< 'print(1)'"],
       ["confirm", "cat <<'EOF'\nx\nEOF"],
     ]);
-    assert.match(r.line, /0 of 4 shell-command ask/);
+    assert.match(r.line, /0 of 4 shell-command confirm/);
   });
 
   test("path-qualified interpreters, tee to a file and cat in either order are counted", () => {
@@ -248,13 +262,13 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "tee -a t.txt <<'EOF'\nx\nEOF"],
       ["confirm", "cat <<'EOF' > t.txt\nx\nEOF"],
     ]);
-    assert.match(r.line, /3 of 3 shell-command ask/);
+    assert.match(r.line, /3 of 3 shell-command confirm/);
   });
 
   test("only shell-command asks are counted, and junk rows don't crash it", () => {
     const r = run(null, ["null", "[]", "not json", "7", ["confirm", SED], ["confirm", "x", 0, "Read"], ["confirm", "x", 0, "Write"]]);
     assert.equal(r.status, 0, r.stdout);
-    assert.match(r.line, /1 of 1 shell-command ask/);
+    assert.match(r.line, /1 of 1 shell-command confirm/);
   });
 
   test("text inside a heredoc body is never read as a command", () => {
@@ -264,7 +278,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "cat <<EOF >&2\nwarning\nEOF"],
       ["confirm", "cat <<EOF > /dev/null\nx\nEOF"],
     ]);
-    assert.match(r.line, /0 of 4 shell-command ask/);
+    assert.match(r.line, /0 of 4 shell-command confirm/);
   });
 
   test("a heredoc fed to a named script is stdin, not the program; - and flags before it still count", () => {
@@ -273,7 +287,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "node --test x.mjs <<'EOF'\nx\nEOF"],
       ["confirm", "python3 -I - t.test.mjs <<'EOF'\nopen('t','a')\nEOF"],
     ]);
-    assert.match(r.line, /1 of 3 shell-command ask/);
+    assert.match(r.line, /1 of 3 shell-command confirm/);
   });
 
   test("a paragraph needs the Edit or Write *tool*, not the bare word", () => {
@@ -287,7 +301,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "gh pr create --title 'guard: ask on perl -pi edits' --body-file pr.md"],
       ["confirm", "sed -i 's/a/b/' f"],
     ]);
-    assert.match(r.line, /1 of 3 shell-command ask/);
+    assert.match(r.line, /1 of 3 shell-command confirm/);
   });
 
   test("heredoc bodies are dropped for quoted, dotted and escaped delimiters", () => {
@@ -297,7 +311,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "git commit -F- <<\\EOF\nsed -i x f\nEOF"],
       ["confirm", "tee /dev/stderr <<EOF\nx\nEOF"],
     ]);
-    assert.match(r.line, /0 of 4 shell-command ask/);
+    assert.match(r.line, /0 of 4 shell-command confirm/);
   });
 
   test("a << inside a quoted string is not an opener, and doesn't hide the next line", () => {
@@ -306,12 +320,12 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       ["confirm", "git commit -m \"drop <<LEGACY markers\nand more\" && sed -i s/a/b/ f"],
       ["confirm", "git commit -m \"$(cat <<'EOF'\nsed -i x\nEOF\n)\""],
     ]);
-    assert.match(r.line, /2 of 3 shell-command ask/);
+    assert.match(r.line, /2 of 3 shell-command confirm/);
   });
 
   test("an arithmetic shift is not a heredoc opener", () => {
     const r = run(null, [["confirm", "echo $((1<<2))\nsed -i s/a/b/ f"], ["confirm", "echo $((x<<$n))\nsed -i s/a/b/ f"]]);
-    assert.match(r.line, /2 of 2 shell-command ask/);
+    assert.match(r.line, /2 of 2 shell-command confirm/);
   });
 
   test("a commit message cut at the guard's 400 characters is still a body", () => {
@@ -319,7 +333,7 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
     const head = "git commit -F- <<'EOF'\ndoctor: x\n\nWe stopped using sed -i and python3 - <<'PY' here.\n";
     const cut = (head + "y".repeat(500) + "\nEOF").slice(0, 400);
     assert.equal(cut.length, 400);
-    assert.match(run(null, [["confirm", cut]]).line, /0 of 1 shell-command ask/);
+    assert.match(run(null, [["confirm", cut]]).line, /0 of 1 shell-command confirm/);
   });
 
   test("a quoted -m or --body cut at the guard's 400 characters is still quoted", () => {
@@ -329,11 +343,11 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
       `gh pr create --title t --body "Agents ran python3 - <<'PY' to edit. ${pad}"`,
       `git commit -m 'stop sed -i here ${pad}'`,
     ].map((c) => ["confirm", c.slice(0, 400)]);
-    assert.match(run(null, rows).line, /0 of 3 shell-command ask/);
+    assert.match(run(null, rows).line, /0 of 3 shell-command confirm/);
   });
 
   test("sed -i with an attached quoted suffix is counted", () => {
-    assert.match(run(null, [["confirm", "sed -i'' 's/a/b/' f"], ["confirm", "sed -i'.bak' x f"]]).line, /2 of 2 shell-command ask/);
+    assert.match(run(null, [["confirm", "sed -i'' 's/a/b/' f"], ["confirm", "sed -i'.bak' x f"]]).line, /2 of 2 shell-command confirm/);
   });
 
   for (const rule of [
@@ -833,5 +847,233 @@ describe("doctor checks the adapter's project mapping, not just the directory", 
     assert.equal(r.status, 0, r.stdout);
     assert.match(r.stdout, /all good/);
     rmSync(w.root, { recursive: true, force: true });
+  });
+});
+
+/**
+ * #41: after `keel update` ships a redirect, an overlay rule that copied it by
+ * hand is a corpse. Overlay blocks run before the shipped redirects, and some
+ * copies are coarser than the shipped pattern, so they keep catching commands
+ * the shipped rule lets through. Doctor names each by its reason and removes
+ * them on a yes, with a dated backup and the undo.
+ *
+ * "Duplicates" is judged against policy/redirect-examples.json: a rule that
+ * catches every command listed for one shipped redirect.
+ */
+describe("doctor flags overlay rules a shipped redirect makes redundant", () => {
+  const POLICY = join(HERE, "..", "policy", "security.json");
+  const EXAMPLES = join(HERE, "..", "policy", "redirect-examples.json");
+  const GUARD = join(HERE, "..", "hooks", "security-guard.mjs");
+  const ok = JSON.stringify([{ id: "keel-memory@keel", enabled: true }]);
+
+  // The owner's four 2026-11-14 overlay blocks, patterns as written then.
+  const NOVEMBER = [
+    {
+      pattern: String.raw`\b(?:printenv|env)\s*(?:\||>|$)`,
+      reason: "Looks like an environment dump: the word env or printenv sits right before |, > or the end of the command. Never dump the environment.",
+    },
+    {
+      pattern: String.raw`\b(?:curl|wget)\b[^\n]*(?:-d|--data|--data-binary|-T|--upload-file|-F|--form)[^\n]*(?:\.env|id_rsa|id_ed25519|\.aws/credentials|\.ssh/|secret|token|password|\.pem)`,
+      reason: "Looks like sending a secret over HTTP: curl or wget with -d/-T/-F on the same line as a secret-sounding word.",
+    },
+    {
+      pattern: String.raw`\b(?:curl|wget)\b[^\n]*(?:-T\s|--upload-file\s|--data-binary\s+@|--data\s+@|--data-raw\s+@|-d\s+@|-F\s+[^\n]*@)`,
+      reason: "Looks like uploading a local file over HTTP. Send the body inline.",
+    },
+    {
+      pattern: String.raw`(?:^|[\n;&|(]|\b(?:do|then|else|xargs|sudo|exec)\s)\s*rm\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*[rRf][A-Za-z]*\b[^\n;&|]*\$(?:[A-Za-z_]|\{[A-Za-z_]\w*\})`,
+      reason: "rm -r/-f on a path built from a variable that could be empty. Guard each variable.",
+    },
+  ];
+  const UNRELATED_BLOCK = { pattern: String.raw`\bterraform\s+destroy\b`, reason: "Never destroy infrastructure from a session." };
+  const UNRELATED_REDIRECT = { pattern: String.raw`\bnpm\s+publish\b`, reason: "Publish from CI: push a tag instead." };
+
+  function withOverlay(overlay, args = []) {
+    const w = world(ok);
+    const file = join(w.root, "policy.json");
+    const text = overlay === null ? null : typeof overlay === "string" ? overlay : JSON.stringify(overlay, null, 2) + "\n";
+    if (text !== null) writeFileSync(file, text);
+    const r = doctor(w, { KEEL_POLICY_FILE: file }, args);
+    const after = text === null ? null : readFileSync(file, "utf-8");
+    const backups = readdirSync(w.root).filter((n) => n.startsWith("policy.json.keel-backup"));
+    const read = (n) => readFileSync(join(w.root, n), "utf-8");
+    return { ...r, text, after, backups, read, root: w.root, file, done: () => rmSync(w.root, { recursive: true, force: true }) };
+  }
+
+  test("every representative command is redirected by the shipped rule it stands for", () => {
+    const shipped = JSON.parse(readFileSync(POLICY, "utf-8")).bash.redirect;
+    const { examples } = JSON.parse(readFileSync(EXAMPLES, "utf-8"));
+    for (const rule of shipped) {
+      const owners = examples.filter((e) => rule.reason.startsWith(e.reason));
+      assert.equal(owners.length, 1, `shipped redirect has ${owners.length} example lists: ${rule.reason.slice(0, 60)}`);
+    }
+    assert.equal(examples.length, shipped.length, "an example list names no shipped redirect");
+    const act = mkdtempSync(join(tmpdir(), "keel-doc-ex-"));
+    for (const e of examples) {
+      assert.ok(e.commands.length > 0, e.reason);
+      for (const command of e.commands) {
+        const r = spawnSync(process.execPath, [GUARD], {
+          input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
+          encoding: "utf-8",
+          env: { ...process.env, KEEL_ACTIVITY_DIR: act },
+        });
+        assert.equal(r.status, 2, `${command}: ${r.stdout}${r.stderr}`);
+        assert.ok(r.stderr.startsWith(`[keel] REDIRECTED: ${e.reason}`), `${command} -> ${r.stderr.split("\n")[0]}`);
+      }
+      // The rewrites and passes doctor tests a flagged rule against must
+      // really pass the guard, or "which the shipped rule lets through" lies.
+      assert.ok(e.passes?.length > 0, `no passes listed: ${e.reason}`);
+      for (const command of e.passes) {
+        const r = spawnSync(process.execPath, [GUARD], {
+          input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
+          encoding: "utf-8",
+          env: { ...process.env, KEEL_ACTIVITY_DIR: act, KEEL_POLICY_FILE: "/nonexistent/keel/policy.json" },
+        });
+        assert.equal(r.status, 0, `should pass: ${command}: ${r.stderr}`);
+        assert.equal(JSON.parse(r.stdout).continue, true, `should pass: ${command}: ${r.stdout}`);
+      }
+    }
+    rmSync(act, { recursive: true, force: true });
+  });
+
+  test("a flagged rule broader than the shipped one names what removing it loosens", () => {
+    const r = withOverlay({ bash: { blocked: NOVEMBER } });
+    // November's env rule catches env as a word before |, which the shipped
+    // rules let through inside a grep pattern.
+    assert.match(r.stdout, /also catches `grep -E "env\|hook" src`, which the shipped rule lets through/);
+    // November's exfil rule reads -to in a URL slug as -T.
+    assert.match(r.stdout, /also catches `curl -s https:\/\/example\.com\/posts\/how-to-rotate-a-token -o p\.html`/);
+    r.done();
+  });
+
+  test("an exact copy of the shipped pattern names nothing it loosens", () => {
+    const shipped = JSON.parse(readFileSync(POLICY, "utf-8")).bash.redirect;
+    const rm = shipped.find((s) => s.reason.startsWith("rm -r/-f on a path"));
+    const r = withOverlay({ bash: { blocked: [{ pattern: rm.pattern, reason: "my copy of the rm rule" }] } });
+    assert.match(r.stdout, /1 rule\(s\) in your policy overlay/);
+    assert.doesNotMatch(r.stdout, /also catches/);
+    r.done();
+  });
+
+  test("the four November rules are flagged, rule by rule, and nothing is written", () => {
+    const r = withOverlay({ bash: { blocked: NOVEMBER } });
+    assert.equal(r.status, 0, r.stdout);
+    assert.match(r.stdout, /4 rule\(s\) in your policy overlay duplicate a shipped redirect/);
+    for (const rule of NOVEMBER) assert.ok(r.stdout.includes(rule.reason.split(/[.:]/)[0]), `not named: ${rule.reason}`);
+    assert.match(r.stdout, /covered by: Looks like an environment dump/);
+    assert.match(r.stdout, /covered by: Possible credential exfiltration over HTTP/);
+    assert.match(r.stdout, /covered by: Uploading a local file over HTTP/);
+    assert.match(r.stdout, /covered by: rm -r\/-f on a path built from a variable/);
+    assert.match(r.stdout, /fix: keel doctor --clean-overlay yes/);
+    assert.equal(r.after, r.text);
+    assert.deepEqual(r.backups, []);
+    r.done();
+  });
+
+  test("a copy kept under bash.redirect is flagged too", () => {
+    const r = withOverlay({ bash: { redirect: [NOVEMBER[3]] } });
+    assert.match(r.stdout, /1 rule\(s\) in your policy overlay/);
+    assert.match(r.stdout, /bash\.redirect/);
+    r.done();
+  });
+
+  test("no overlay, a clean one, and one with only unrelated rules are not flagged", () => {
+    for (const overlay of [
+      null,
+      { github: { owners: ["someone"] } },
+      { bash: { blocked: [UNRELATED_BLOCK], redirect: [UNRELATED_REDIRECT], confirm: [NOVEMBER[0]] } },
+    ]) {
+      const r = withOverlay(overlay);
+      assert.equal(r.status, 0, r.stdout);
+      assert.doesNotMatch(r.stdout, /duplicate a shipped redirect/);
+      assert.doesNotMatch(r.stdout, /--clean-overlay/);
+      if (overlay) assert.match(r.stdout, /✔.* policy overlay: no rule duplicates a shipped redirect/);
+      assert.equal(r.after, r.text);
+      r.done();
+    }
+  });
+
+  test("accepting writes a dated backup, leaves valid JSON without them, keeps the rest, and prints the undo", () => {
+    const overlay = {
+      _comment: ["mine"],
+      bash: { blocked: [UNRELATED_BLOCK, ...NOVEMBER], redirect: [UNRELATED_REDIRECT], allow: [{ pattern: "^ls$" }] },
+      github: { owners: ["someone"] },
+    };
+    const r = withOverlay(overlay, ["--clean-overlay", "yes"]);
+    assert.equal(r.status, 0, r.stdout);
+    assert.equal(r.backups.length, 1, r.stdout);
+    assert.match(r.backups[0], /^policy\.json\.keel-backup-\d{8}-\d{6}$/);
+    assert.equal(r.read(r.backups[0]), r.text);
+    const now = JSON.parse(r.after);
+    assert.deepEqual(now, { ...overlay, bash: { ...overlay.bash, blocked: [UNRELATED_BLOCK] } });
+    assert.match(r.stdout, /removed 4 rule\(s\)/);
+    const undo = r.stdout.split("\n").find((l) => /undo:/.test(l));
+    assert.ok(undo?.includes(`cp '${join(r.root, r.backups[0])}' '${r.file}'`), r.stdout);
+    r.done();
+  });
+
+  test("an emptied section is dropped, not left as []", () => {
+    const r = withOverlay({ bash: { blocked: NOVEMBER } }, ["--clean-overlay", "yes"]);
+    assert.deepEqual(JSON.parse(r.after), { bash: {} });
+    r.done();
+  });
+
+  test("declining, or a run without a terminal, changes nothing", () => {
+    for (const args of [["--clean-overlay", "no"], []]) {
+      const r = withOverlay({ bash: { blocked: NOVEMBER } }, args);
+      assert.equal(r.after, r.text);
+      assert.deepEqual(r.backups, []);
+      if (args.length) assert.match(r.stdout, /not removed — declined/);
+      r.done();
+    }
+  });
+
+  /**
+   * The overlay path is computed twice: USER_POLICY in the guard and
+   * policyOverlayPath() in bin/keel. A shared module would be one source, but
+   * a static import is a new way for the guard to crash before it can fail
+   * closed (a crashed hook is non-blocking), and tests copy the guard alone.
+   * So the two are pinned to agree: for each way the path is chosen, the file
+   * the guard names in a redirect is the one doctor reads.
+   */
+  test("the guard and doctor agree on the overlay path", () => {
+    const cases = [
+      ["the default under HOME", (root) => ({})],
+      ["XDG_CONFIG_HOME", (root) => ({ XDG_CONFIG_HOME: join(root, "xdg") })],
+      ["KEEL_POLICY_FILE", (root) => ({ KEEL_POLICY_FILE: join(root, "elsewhere", "p.json"), XDG_CONFIG_HOME: join(root, "xdg") })],
+    ];
+    for (const [name, make] of cases) {
+      const w = world(ok);
+      const env = { ...process.env, HOME: w.root, CLAUDE_CONFIG_DIR: w.cfg, ...make(w.root) };
+      for (const k of ["KEEL_POLICY_FILE", "XDG_CONFIG_HOME"]) if (!(k in make(w.root))) delete env[k];
+      const g = spawnSync(process.execPath, [GUARD], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git config --list" } }),
+        encoding: "utf-8",
+        env: { ...env, KEEL_ACTIVITY_DIR: join(w.root, "act") },
+      });
+      const path = /exempt it in (\S+):\n/.exec(g.stderr)?.[1];
+      assert.ok(path?.startsWith(w.root), `${name}: guard named ${path}\n${g.stderr}`);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "{}\n");
+      const d = spawnSync(process.execPath, [KEEL, "doctor"], { encoding: "utf-8", env: { ...env, PATH: `${w.bin}:${process.env.PATH}` } });
+      assert.ok(d.stdout.includes(path.replace(w.root, "~")), `${name}: doctor did not read ${path}\n${d.stdout}`);
+      rmSync(w.root, { recursive: true, force: true });
+    }
+  });
+
+  test("keel help names the check and its switch", () => {
+    const r = spawnSync(process.execPath, [KEEL, "help"], { encoding: "utf-8" });
+    const block = r.stdout.slice(r.stdout.indexOf("keel doctor"), r.stdout.indexOf("keel update"));
+    assert.match(block, /--clean-overlay yes\|no/);
+    assert.match(block, /overlay rules a shipped redirect makes redundant/);
+    assert.match(block, /dated backup/);
+  });
+
+  test("an overlay that isn't valid JSON is a problem: the guard fails closed on it", () => {
+    const r = withOverlay("{ not json");
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /policy overlay is not valid JSON/);
+    assert.equal(r.after, r.text);
+    r.done();
   });
 });

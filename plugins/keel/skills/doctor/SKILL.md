@@ -26,7 +26,13 @@ leaving the user to copy them.
    separate from the notes directory, and only a re-check confirms the notes
    store actually works. Repeat until that line goes green.
 
-4. **Re-run `keel doctor` after applying fixes**, and report the new state. The
+4. **Overlay rules a shipped redirect covers.** Doctor lists them by their own
+   reason, each with the shipped redirect that covers it. The match is by sample
+   commands, so a rule broader than the shipped one is listed too: show the user
+   the list and run `keel doctor --clean-overlay yes` only on their yes. Relay the
+   `undo:` line it prints.
+
+5. **Re-run `keel doctor` after applying fixes**, and report the new state. The
    run is done when doctor exits 0, or when you've named exactly what remains
    and why it isn't auto-fixable (e.g. a missing `uvx` the user must install, or
    a backend deliberately wired outside keel).

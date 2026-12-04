@@ -21,7 +21,7 @@ stays, and how to remove each piece if you want it gone:
 | Permission rules `keel settings --yes` appended (with your consent) | `permissions.deny` / `permissions.ask` in `settings.json` | edit the file, delete the entries |
 | The PATH shim, if you opted in | `~/.local/bin/keel` | `rm ~/.local/bin/keel` |
 | Your notes store, if you wired one | `KEEL_MEMORY_HOME` (default `~/.local/share/keel/notes`) | yours — move it or delete it |
-| Your policy overlay, if you wrote one | `~/.config/keel/policy.json` | `rm` it |
+| Your policy overlay, if you wrote one, `keel setup` added `github.owners` to it, or `keel doctor --clean-overlay yes` removed rules from it | `~/.config/keel/policy.json` (or `KEEL_POLICY_FILE`, or under `XDG_CONFIG_HOME`), and beside it the `policy.json.keel-backup-<date>-<time>` copies each of those writes left (setups before 0.12 left `policy.json.keel-backup`) | `rm` each |
 | Session labels on herdr-core terminals, if you use herdr-core | `claude.session` and `claude.cwd` labels, held by the core | `hc label <t> claude.session= claude.cwd=`, or nothing: they go when the terminal does |
 | Installer state: backups and displaced configs | `~/.local/state/keel/` | `rm -r ~/.local/state/keel` |
 | Pre-XDG installer runs (older keel versions) | `~/claude-backup-*`, `~/keel-carryover` | `rm -r` each, after checking contents |

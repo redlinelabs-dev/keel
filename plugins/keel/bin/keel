@@ -20,7 +20,8 @@
  *   keel retain-id  the canonical Hindsight document id for a file; --audit
  *   keel setup      name this machine and wire the enabled adapters
  *   keel settings   recommended posture, each rule explained and linked
- *   keel doctor     verify prerequisites and configuration; exit 1 on problems
+ *   keel doctor     verify prerequisites and configuration; exit 1 on problems;
+ *                   --clean-overlay yes removes overlay rules a shipped redirect covers
  *   keel update     pull the latest keel and any installed bridge plugins
  *   keel migrate    restore marketplaces + plugins from a config a reset moved aside
  *   keel link       put keel on your PATH, via a shim that can't go stale
@@ -1341,6 +1342,134 @@ function parseFlags(argv) {
   return flags;
 }
 
+/**
+ * The guard's policy overlay, the same file security-guard.mjs reads. Setup
+ * writes one key in it, github.owners; everything else there is the user's.
+ */
+function policyOverlayPath() {
+  return (
+    keelEnv("KEEL_POLICY_FILE")?.trim() ||
+    join(process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "keel", "policy.json")
+  );
+}
+
+/**
+ * The overlay as the guard reads it: { overlay } (an empty one when the file
+ * is missing, with missing: true), or { error } for a file the guard would
+ * fail closed on. Setup and doctor both read it through here.
+ */
+function loadOverlay(file) {
+  if (!existsSync(file)) return { overlay: {}, missing: true };
+  try {
+    const overlay = JSON.parse(readFileSync(file, "utf-8"));
+    if (!overlay || typeof overlay !== "object" || Array.isArray(overlay)) throw new Error("not an object");
+    return { overlay };
+  } catch (e) {
+    return { error: String(e?.message ?? e) };
+  }
+}
+
+/** A consent flag or typed answer: yes, y and a bare flag (true) mean "yes". */
+function consentAnswer(raw) {
+  const a = String(raw ?? "").trim().toLowerCase();
+  return a === "y" || a === "true" ? "yes" : a;
+}
+
+/**
+ * The one writer for the overlay, used by setup and doctor. The guard reads
+ * this file on every tool call and refuses every shell command while it is
+ * broken, so: a dated copy first (never overwriting an earlier one), then a
+ * temp file renamed over it, then `done`, the backup and the undo printed.
+ * Returns the backup path, or null when there was no overlay to back up.
+ */
+function writeOverlay(file, overlay, { indent = "  ", done }) {
+  let backup = null;
+  if (existsSync(file)) {
+    backup = `${file}.keel-backup-${stamp()}`;
+    for (let n = 2; existsSync(backup); n++) backup = `${file}.keel-backup-${stamp()}-${n}`;
+    copyFileSync(file, backup);
+  }
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.keel-tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(overlay, null, 2) + "\n");
+  renameSync(tmp, file);
+  console.log(`${indent}${c.green("✔")} ${done}`);
+  if (backup) console.log(`${indent}backup: ${backup.replace(homedir(), "~")}`);
+  console.log(`${indent}undo: ${backup ? `cp ${shQuote(backup)} ${shQuote(file)}` : `rm ${shQuote(file)}`}`);
+  return backup;
+}
+
+/**
+ * The signed-in GitHub login and its orgs, from `gh`. A network call, so it
+ * lives here at setup time and never in the guard hook, which reads the list
+ * from the overlay and nothing else. Returns { owners } or { why } with the
+ * reason the step is skipped.
+ */
+function ghOwners() {
+  const gh = (args) => spawnSync("gh", args, { encoding: "utf-8", timeout: 15000 });
+  const auth = gh(["auth", "status"]);
+  if (auth.error?.code === "ENOENT" || auth.status === 127) return { why: "gh not found" };
+  if (auth.error) return { why: `gh did not answer (${auth.error.code ?? auth.error.message})` };
+  if (auth.status !== 0) return { why: "gh is not signed in — run `gh auth login`, then re-run setup" };
+  const user = gh(["api", "user", "--jq", ".login"]);
+  const orgs = gh(["api", "user/orgs", "--paginate", "--jq", ".[].login"]);
+  if (user.status !== 0 || orgs.status !== 0) return { why: "gh could not list your login and orgs" };
+  const names = `${user.stdout}\n${orgs.stdout}`.split("\n").map((s) => s.trim()).filter(Boolean);
+  // The guard's owner match is [A-Za-z0-9-]+; anything else could never match.
+  const owners = names.filter((n) => /^[A-Za-z0-9-]+$/.test(n));
+  if (!owners.length) return { why: "gh returned no login" };
+  return { owners };
+}
+
+/**
+ * Fill github.owners in the overlay (#38's PR owner allow). Shows the list and
+ * writes only on consent: --github-owners yes, or a yes at the prompt. Adds
+ * owners not already listed, compared without regard to case, and never
+ * removes one; trimming the list is a hand edit. Backs the overlay up first.
+ */
+async function githubOwnersStep(flags, interactive, rl) {
+  const file = policyOverlayPath();
+  const byHand = `add them by hand to ${file}:\n     { "github": { "owners": ["your-login", "your-org"] } }`;
+  console.log(`${c.bold("GitHub owners")}`);
+  console.log(`  ${c.dim("gh pr create goes through without a confirm for repos these own.")}`);
+
+  const { overlay, error } = loadOverlay(file);
+  if (error) {
+    console.log(`  ${c.yellow("⚠")} ${file} is not valid JSON — left alone; fix it, then re-run setup\n`);
+    return;
+  }
+  const listed = Array.isArray(overlay.github?.owners) ? overlay.github.owners.filter((o) => typeof o === "string") : [];
+  if (listed.length) console.log(`  ${c.green("✔")} listed: ${listed.join(", ")}`);
+
+  const found = ghOwners();
+  if (!found.owners) {
+    console.log(`  ${c.yellow("○")} skipped: ${found.why}`);
+    console.log(`  ${c.dim(byHand)}\n`);
+    return;
+  }
+
+  const seen = new Set(listed.map((o) => o.toLowerCase()));
+  const fresh = found.owners.filter((o) => !seen.has(o.toLowerCase()) && seen.add(o.toLowerCase()));
+  if (!fresh.length) {
+    console.log(`  ${c.green("✔")} already listed: everything gh reports (${found.owners.join(", ")})\n`);
+    return;
+  }
+  console.log(`  gh reports: ${found.owners.join(", ")}`);
+  console.log(`  ${listed.length ? "would add" : "would write"}: ${fresh.join(", ")} ${c.dim(`→ ${file}`)}`);
+
+  let answer = consentAnswer(flags["github-owners"]);
+  if (!answer && interactive) answer = consentAnswer(await rl.question(`  Save them? [y/N] `));
+  if (answer !== "yes") {
+    const how = answer ? "declined" : "pass --github-owners yes to save them";
+    console.log(`  ${c.dim(`not written — ${how}`)}\n`);
+    return;
+  }
+
+  overlay.github = { ...(overlay.github ?? {}), owners: [...listed, ...fresh] };
+  writeOverlay(file, overlay, { indent: "  ", done: "written to github.owners" });
+  console.log("");
+}
+
 async function cmdSetup(argv) {
   const flags = parseFlags(argv);
   const interactive = stdin.isTTY && !flags["non-interactive"];
@@ -1503,6 +1632,12 @@ async function cmdSetup(argv) {
       }
     }
 
+    if (flags["skip"]?.split(",").includes("github")) {
+      console.log(`${c.bold("GitHub owners")}\n${c.dim("  skipped (--skip)\n")}`);
+    } else {
+      await githubOwnersStep(flags, interactive, rl);
+    }
+
     console.log(`Done. ${c.dim("Restart Claude Code (or /reload-plugins) to pick up MCP changes.")}\n`);
   } finally {
     rl?.close();
@@ -1510,7 +1645,8 @@ async function cmdSetup(argv) {
   return missing;
 }
 
-async function cmdDoctor() {
+async function cmdDoctor(argv = []) {
+  const flags = parseFlags(argv);
   const env = effectiveEnv();
   let problems = 0;
   console.log(`\n${c.bold("keel doctor")}\n`);
@@ -1860,6 +1996,8 @@ async function cmdDoctor() {
     }
   }
 
+  problems += await overlayRedundancyCheck(flags);
+
   editHabitCheck();
 
   console.log(problems ? `\n${c.red(`${problems} problem(s)`)}\n` : `\n${c.green("all good")}\n`);
@@ -1867,25 +2005,162 @@ async function cmdDoctor() {
 }
 
 /**
+ * ── overlay rules a shipped redirect makes redundant (#41) ──────────────────
+ * Before 0.12 the owner redirected agents with overlay blocks that copied shipped
+ * patterns and named a rewrite. The shipped policy now carries those as
+ * bash.redirect, and the copies become corpses: overlay blocks run before any
+ * redirect, and a copy coarser than the shipped pattern keeps catching
+ * commands the shipped rule lets through, with the old reason.
+ *
+ * "Duplicates" means: an overlay bash.blocked or bash.redirect pattern,
+ * compiled as the guard compiles it, catches every representative command
+ * policy/redirect-examples.json lists for one shipped redirect. That is a
+ * sample, not a proof of equivalence: a rule broader than the shipped one
+ * (all of curl, say) is flagged too, which is why removal needs a yes and the
+ * report names each rule by its own reason. bash.confirm and bash.allow are
+ * never read here. A confirm that matches wins over a redirect, so a confirm
+ * copy turns the shipped redirect back into a confirm; this check doesn't
+ * name those.
+ *
+ * Removal is on consent only: --clean-overlay yes, or a yes at a terminal.
+ * A dated copy of the overlay is written first and the undo is printed.
+ */
+const POLICY_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "policy");
+
+function shQuote(s) {
+  return `'${String(s).replace(/'/g, "'\\''")}'`;
+}
+
+function stamp(d = new Date()) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+/** The shipped redirects with their example commands, or null if either file is unreadable. */
+function shippedRedirectExamples() {
+  try {
+    const shipped = JSON.parse(readFileSync(join(POLICY_DIR, "security.json"), "utf-8")).bash.redirect;
+    const { examples } = JSON.parse(readFileSync(join(POLICY_DIR, "redirect-examples.json"), "utf-8"));
+    return examples
+      .map((e) => ({
+        name: e.reason,
+        commands: e.commands,
+        passes: Array.isArray(e.passes) ? e.passes : [],
+        shipped: shipped.find((r) => r.reason.startsWith(e.reason)),
+      }))
+      .filter((e) => e.shipped && e.commands?.length);
+  } catch {
+    return null;
+  }
+}
+
+/** Overlay rules that catch every example of some shipped redirect. */
+function redundantOverlayRules(overlay, shipped) {
+  const found = [];
+  for (const section of ["blocked", "redirect"]) {
+    const rules = overlay?.bash?.[section];
+    if (!Array.isArray(rules)) continue;
+    rules.forEach((rule, index) => {
+      if (typeof rule?.pattern !== "string") return;
+      let re;
+      try {
+        re = new RegExp(rule.pattern, "i");
+      } catch {
+        return; // the guard fails closed on it; not this check's finding
+      }
+      const by = shipped.find((s) => s.commands.every((cmd) => re.test(cmd)));
+      // What removing it loosens: the shipped rule's rewrites and passes
+      // that this rule catches today.
+      if (by) {
+        const loosens = by.passes.filter((cmd) => re.test(cmd));
+        found.push({ section, index, reason: String(rule.reason ?? rule.pattern), by: by.name, loosens });
+      }
+    });
+  }
+  return found;
+}
+
+async function overlayRedundancyCheck(flags) {
+  const file = policyOverlayPath();
+  const where = file.replace(homedir(), "~");
+  const { overlay, missing, error } = loadOverlay(file);
+  if (missing) return 0;
+  if (error) {
+    console.log(`  ${c.red("✖")} policy overlay is not valid JSON — the guard refuses every shell command while it is broken`);
+    console.log(`      file:  ${where}`);
+    console.log(`      error: ${error}`);
+    console.log(`      fix: correct the JSON, or move the file aside to fall back to the shipped policy`);
+    return 1;
+  }
+  const shipped = shippedRedirectExamples();
+  if (!shipped) {
+    console.log(`  ${c.dim("○")} policy overlay not checked ${c.dim("(no shipped policy beside this keel)")}`);
+    return 0;
+  }
+  const found = redundantOverlayRules(overlay, shipped);
+  if (!found.length) {
+    console.log(`  ${c.green("✔")} policy overlay: no rule duplicates a shipped redirect ${c.dim(where)}`);
+    return 0;
+  }
+
+  const short = (s) => (s.length > 90 ? `${s.slice(0, 89)}…` : s);
+  console.log(`  ${c.yellow("!")} ${found.length} rule(s) in your policy overlay duplicate a shipped redirect ${c.dim(where)}`);
+  for (const f of found) {
+    console.log(`      bash.${f.section}: ${short(f.reason.replace(/\s+/g, " "))}`);
+    console.log(`        ${c.dim(`covered by: ${f.by}`)}`);
+    for (const cmd of f.loosens) {
+      console.log(`        ${c.yellow(`also catches \`${cmd}\`, which the shipped rule lets through`)}`);
+    }
+  }
+  console.log(`      ${c.dim("an overlay block runs before every redirect, so a copy coarser than the shipped pattern")}`);
+  console.log(`      ${c.dim("keeps catching commands the shipped rule lets through; judged by sample commands, so read each")}`);
+
+  let answer = consentAnswer(flags["clean-overlay"]);
+  if (!answer && stdin.isTTY) {
+    const rl = createInterface({ input: stdin, output: stdout });
+    answer = consentAnswer(await ask1(rl, `      Remove them? [y/N] `));
+    rl.close();
+  }
+  if (answer !== "yes") {
+    if (answer) console.log(`      ${c.dim("not removed — declined")}`);
+    console.log(`      fix: keel doctor --clean-overlay yes ${c.dim("(backs the overlay up first and prints the undo)")}`);
+    return 0;
+  }
+
+  for (const section of ["blocked", "redirect"]) {
+    const drop = new Set(found.filter((f) => f.section === section).map((f) => f.index));
+    if (!drop.size) continue;
+    const kept = overlay.bash[section].filter((_, i) => !drop.has(i));
+    if (kept.length) overlay.bash[section] = kept;
+    else delete overlay.bash[section];
+  }
+  writeOverlay(file, overlay, {
+    indent: "      ",
+    done: `removed ${found.length} rule(s); every other rule and key is kept`,
+  });
+  return 0;
+}
+
+/**
  * ── the edit habit ──────────────────────────────────────────────────────────
  * An agent that edits files through the shell (sed -i, an interpreter heredoc,
  * cat > file <<EOF) puts the new text into the command, so a test row that
- * mentions an attack shape makes the guard ask the human. The guard can't
- * steer this itself: pointing the
- * agent at Edit/Write would carry the same text past every command rule (the
- * review of #27). What prevents it is instruction text, and doctor can check
+ * mentions an attack shape makes the guard confirm with the human. The guard
+ * can't redirect this itself: pointing the agent at Edit/Write would carry
+ * the same text past every command rule (the review of #27). What prevents it is instruction text, and doctor can check
  * two things about that, both falsifiable:
  *
  *   - present: the global CLAUDE.md has a paragraph naming the Edit or Write
  *     tool and sed or heredocs. A text match. It can't tell whether agents
  *     follow it, and it reads only CONFIG_DIR/CLAUDE.md, not project files.
- *   - working: of the guard's shell-command asks in the last 7 days (its own
- *     security log), how many were sed -i or heredoc scripts, the shapes
+ *   - working: of the guard's shell-command confirms in the last 7 days (its
+ *     own security log, where an `unattended` block stands in for the confirm
+ *     it replaced), how many were sed -i or heredoc scripts, the shapes
  *     isShellEdit names. A heredoc script may only read; the count says
  *     what the command looked like, not what it did.
  *
  * Advisory: never counted as a problem, since the rule is a preference and
- * the asks are still asks. KEEL_EDIT_CHECK_OFF=1 turns it off.
+ * the confirms are still confirms. KEEL_EDIT_CHECK_OFF=1 turns it off.
  */
 const EDIT_RULE_SUGGESTION =
   "**Edit files with the Edit and Write tools, not the shell.** No `sed -i`, no\n" +
@@ -2040,7 +2315,10 @@ function editHabit(now = Date.now()) {
       let r;
       try { r = JSON.parse(line); } catch { continue; }
       if (!r || typeof r !== "object") continue;
-      if (r.verdict !== "confirm" || r.tool !== "Bash" || !(Date.parse(r.ts) >= since)) continue;
+      // An unattended record is a confirm nobody could answer, so it counts
+      // as the confirm it replaced; a redirected one never reached the owner.
+      const asked = r.verdict === "confirm" || r.verdict === "unattended";
+      if (!asked || r.tool !== "Bash" || !(Date.parse(r.ts) >= since)) continue;
       asks++;
       if (isShellEdit(String(r.subject ?? ""))) edits++;
     }
@@ -2055,12 +2333,12 @@ function editHabitCheck() {
   }
   const { rule, asks, edits } = editHabit();
   const where = join(CONFIG_DIR, "CLAUDE.md").replace(homedir(), "~");
-  const tally = c.dim(`(${edits} of ${asks} shell-command ask(s) in 7 days were shaped like sed -i or a heredoc script)`);
+  const tally = c.dim(`(${edits} of ${asks} shell-command confirm(s) in 7 days were shaped like sed -i or a heredoc script)`);
   const named = "a paragraph naming the Edit/Write tool and sed or heredocs";
   if (rule && !edits) {
     console.log(`  ${c.green("✔")} edit habit: ${named} in ${where} ${tally}`);
   } else if (rule) {
-    console.log(`  ${c.yellow("!")} edit habit: ${named} in ${where}, and those asks continue ${tally}`);
+    console.log(`  ${c.yellow("!")} edit habit: ${named} in ${where}, and those confirms continue ${tally}`);
     console.log(`      ${c.dim("subagents may not see it; repeat it in the briefs you give them, or make it stronger")}`);
   } else if (edits) {
     console.log(`  ${c.yellow("!")} edit habit: no paragraph naming the Edit/Write tool and sed or heredocs in ${where} ${tally}`);
@@ -2449,7 +2727,7 @@ const SETTINGS_RULES = [
     why: [
       "Recoverable but expensive, and exactly the shape you want a pause on rather than a block —",
       "sometimes a force-push is genuinely what you meant. `ask` prompts; it does not refuse.",
-      "keel's own guard already asks on force-push; these add the reset and clean forms, and",
+      "keel's own guard already confirms a force-push; these add the reset and clean forms, and",
       "cover the case where the hook is disabled.",
     ],
     key: ["permissions", "ask"],
@@ -3323,7 +3601,7 @@ switch (cmd) {
   case "retain-id":
     process.exit(await cmdRetainId(process.argv.slice(3)));
   case "doctor":
-    await cmdDoctor();
+    await cmdDoctor(process.argv.slice(3));
     break;
   case "update":
     cmdUpdate();
@@ -3343,9 +3621,11 @@ ${c.bold("keel")} — configures third-party memory backends for Claude Code
   keel recall    what memory would surface for a prompt  ${c.dim('"<prompt>" | --duplicates')}
   keel search    what your Hindsight bank holds on a query  ${c.dim('"<query>" [--observations] | --stats')}
   keel retain-id the bank id for a memory file  ${c.dim("<path>... | --audit")}
-  keel setup     interactive wiring         ${c.dim("--<adapter>-… flags, --unset memory|reflect")}
+  keel setup     interactive wiring         ${c.dim("--<adapter>-… flags, --unset memory|reflect, --github-owners yes|no")}
   keel settings  recommended posture, with reasons  ${c.dim("--list to read without applying")}
-  keel doctor    verify; exit 1 on problems
+  keel doctor    verify; exit 1 on problems  ${c.dim("--clean-overlay yes|no")}
+                 ${c.dim("also names policy-overlay rules a shipped redirect makes redundant;")}
+                 ${c.dim("--clean-overlay yes removes them after a dated backup, printing the undo")}
   keel update    pull the latest keel + bridge plugins
   keel migrate   restore marketplaces + plugins from a config a reset moved aside
                  ${c.dim("--all | --pick | --none, --from DIR, --dry-run")}

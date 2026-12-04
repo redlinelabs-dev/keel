@@ -132,6 +132,22 @@ function block(reason, detail) {
 }
 
 /**
+ * Refuse, naming the safe rewrite (ADR-0006). The same exit-2 signal as a
+ * block, labelled differently so the agent reads it as "retry like this", not
+ * "stop". The reason carries the rewrite. Like block(), it names the off
+ * switch, a bash.allow entry in the overlay, addressed to the owner: an agent
+ * editing that file meets the policy's own confirm.
+ */
+function redirect(reason, detail) {
+  process.stderr.write(
+    `[keel] REDIRECTED: ${reason}\n${detail ? `\n${detail}\n` : ""}` +
+      `\nIf this is wrong for the owner's machine, they can exempt it in ${USER_POLICY}:\n` +
+      `  { "bash": { "allow": [ { "pattern": "<regex>", "reason": "why" } ] } }\n`,
+  );
+  process.exit(2);
+}
+
+/**
  * Hand the decision to the human — the documented PreToolUse shape.
  *
  * An earlier version emitted a top-level `{"decision": "ask"}`, a shape that
@@ -153,6 +169,30 @@ function ask(message) {
     }),
   );
   process.exit(0);
+}
+
+/**
+ * Every point that would ask comes through here. In an unattended run
+ * (ADR-0006) nobody can answer: on 2026-12-03 one confirm held an overnight
+ * run for seven hours. So when the owner launched the session with
+ * KEEL_GUARD_UNATTENDED=1 (only "1", and never inferred from Claude Code's
+ * permission mode), the ask becomes a block that tells the agent to skip the
+ * step and report it, logged `unattended` with the rule's reason. The step
+ * is not run: unattended is stricter than a confirm, never looser.
+ */
+function confirm(reason, message, subject) {
+  if (process.env.KEEL_GUARD_UNATTENDED === "1") {
+    record("unattended", reason, subject);
+    process.stderr.write(
+      `[keel] UNATTENDED: ${reason}\n\n` +
+        `This step needs the owner's approval, and this is an unattended run (KEEL_GUARD_UNATTENDED=1), so nobody can give it.\n` +
+        `Skip this step. Don't retry it in another form. Add it to the list of skipped steps in your final report, with the command or path and this reason, then carry on with the rest of the work.\n` +
+        `Subject: ${String(subject ?? "").slice(0, 300)}\n`,
+    );
+    process.exit(2);
+  }
+  record("confirm", reason, subject);
+  ask(message);
 }
 
 if (process.env.KEEL_GUARD_OFF === "1") allow();
@@ -211,12 +251,16 @@ if (!policy || typeof policy !== "object" || !policy.bash || typeof policy.bash 
  * disappears the next time keel updates itself. This file lives outside the
  * cache and survives.
  *
- * Three things it can do:
+ * What it can hold:
  *   bash.allow    patterns that EXEMPT a command from every shipped block rule.
  *                 Checked first and wins outright. This is the control you keep
  *                 when a shipped rule is wrong for your machine.
  *   bash.blocked  additional rules, appended to the shipped ones.
+ *   bash.redirect likewise.
  *   bash.confirm  likewise.
+ *   github.owners GitHub owners whose repos `gh pr create` may target without
+ *                 a confirm (see prToListedOwners). Read from the overlay only;
+ *                 the shipped policy carries none.
  *
  * A malformed overlay fails CLOSED for Bash rather than being ignored. Silently
  * dropping it is the worse failure: you'd believe a rule you wrote is in force
@@ -253,6 +297,7 @@ if (overlay) {
     bash: {
       ...policy.bash,
       blocked: merge("bash", "blocked"),
+      redirect: merge("bash", "redirect"),
       confirm: merge("bash", "confirm"),
       alert: merge("bash", "alert"),
       // Merged like every other section. An earlier version REPLACED the allow
@@ -277,7 +322,13 @@ if (overlay) {
 function compile(rules) {
   return (rules ?? []).map((r) => {
     try {
-      return { re: new RegExp(r.pattern, "i"), reason: r.reason, skipWhenGitTracked: r.skipWhenGitTracked === true };
+      return {
+        re: new RegExp(r.pattern, "i"),
+        reason: r.reason,
+        skipWhenGitTracked: r.skipWhenGitTracked === true,
+        skipWhenOwnersListed: r.skipWhenOwnersListed === true,
+        noChainSplit: r.noChainSplit === true,
+      };
     } catch (e) {
       if (tool === "Bash") {
         block(
@@ -361,12 +412,34 @@ function scannableText(command) {
  *     built by command substitution really does execute
  */
 function stripMessagePayloads(cmd) {
-  const re =
-    /\b(?:git|gh)\b[^\n]*?\s(?:-m|--message|-b|--body|-t|--title|--body-file|-d|--description)(?:=|\s+)(['"])((?:(?!\1)[\s\S])*)\1/g;
-  return cmd.replace(re, (full, _q, payload) => {
-    if (!payload || /\$\(|`|\$\{/.test(payload)) return full; // substitution executes — keep it scannable
-    return full.replace(payload, " ");
-  });
+  // Every payload of the git/gh command, not only the first: `gh pr create
+  // --title '…' --body 'a; b'` must lose both, or the body's ; reads as a
+  // separator. Each git/gh command runs to its first unquoted ; & | or
+  // newline, so a flag of the next command is never mistaken for its own.
+  const anchor = /\b(?:git|gh)\b/g;
+  const flag = /(\s(?:-m|--message|-b|--body|-t|--title|--body-file|-d|--description)(?:=|\s+))(['"])((?:(?!\2)[\s\S])*)\2/g;
+  const blank = (full, pre, q, payload) =>
+    !payload || /\$\(|`|\$\{/.test(payload) ? full : `${pre}${q} ${q}`; // substitution executes — keep it scannable
+  let out = "";
+  let last = 0;
+  let m;
+  while ((m = anchor.exec(cmd))) {
+    let i = m.index;
+    let quote = null;
+    for (; i < cmd.length; i++) {
+      const c = cmd[i];
+      if (quote) {
+        if (c === quote) quote = null;
+        else if (c === "\\" && quote === '"') i++;
+      } else if (c === "'" || c === '"') quote = c;
+      else if (c === "\\") i++;
+      else if (c === ";" || c === "&" || c === "|" || c === "\n") break;
+    }
+    out += cmd.slice(last, m.index) + cmd.slice(m.index, i).replace(flag, blank);
+    last = i;
+    anchor.lastIndex = Math.max(i, m.index + 1);
+  }
+  return out + cmd.slice(last);
 }
 
 /** `FOO=bar BAZ=qux rm -rf /` must still match the rm rule. */
@@ -394,6 +467,130 @@ function unwrapInterpreters(cmd) {
   }
   return out;
 }
+
+/**
+ * Does this command chain two commands in sequence? A confirm inside a chain
+ * holds back the whole chain: on 2026-12-03 a `git push` chained to `gh pr
+ * create` waited seven hours behind the PR's confirm (spec #32). So a
+ * confirm-gated command in a chain is redirected to run alone (ADR-0006).
+ *
+ * A sequence operator is `&&`, `||`, `;` or a newline, counted only between
+ * two commands: outside single and double quotes, `$( )` and backticks, `#`
+ * comments, line continuations, heredoc bodies, and loops, ifs and cases
+ * (one command the agent can't run in parts), and not as a trailing `;` or
+ * newline. A `( )` subshell or `{ }` group whose separators sit outside any
+ * loop, if or case does split: `(git push && gh pr create)` reproduced the
+ * 2026-12-03 stall, and its parts run alone. Pipes and a lone `&` don't
+ * count, because the pipe is often the danger a rule exists to catch, and
+ * splitting there would break the shape. A misread here costs a redirect or
+ * a confirm, never an allow.
+ */
+function chainsCommands(cmd) {
+  const end = (j) => (j < 0 ? cmd.length : j);
+  // Past a $( ) (j just inside it), with nesting and quotes inside it.
+  const closeParen = (j) => {
+    for (let depth = 1; j < cmd.length; j++) {
+      const c = cmd[j];
+      if (c === "\\") j++;
+      else if (c === "'") j = end(cmd.indexOf("'", j + 1));
+      else if (c === "(") depth++;
+      else if (c === ")" && --depth === 0) return j;
+    }
+    return j;
+  };
+  let dquote = false;
+  const nest = []; // open compound commands
+  let content = false; // the current command has a word in it
+  let split = false; // a separator came after content
+  const heredocs = [];
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (c === "\\") {
+      // An escape, or a line continuation (which joins lines, not commands).
+      if (cmd[++i] === "\n") continue;
+    } else if (c === "'" && !dquote) {
+      i = end(cmd.indexOf("'", i + 1));
+    } else if (c === '"') {
+      dquote = !dquote;
+    } else if (c === "$" && cmd[i + 1] === "(") {
+      i = closeParen(i + 2);
+    } else if (c === "`") {
+      let j = i + 1;
+      while (j < cmd.length && cmd[j] !== "`") j += cmd[j] === "\\" ? 2 : 1;
+      i = j;
+    } else if (dquote) {
+      continue;
+    } else if (c === "#" && (i === 0 || /\s/.test(cmd[i - 1]))) {
+      while (i + 1 < cmd.length && cmd[i + 1] !== "\n") i++;
+      continue;
+    } else if (c === "<" && cmd[i + 1] === "<" && cmd[i + 2] !== "<") {
+      HEREDOC.lastIndex = i;
+      const h = HEREDOC.exec(cmd);
+      if (h) {
+        heredocs.push({ tag: h[2], dash: h[0].startsWith("<<-") });
+        i += h[0].length - 1;
+      }
+    } else if (/\s/.test(c) && c !== "\n") {
+      continue;
+    } else if (c === "\n" || c === ";" || cmd.startsWith("&&", i) || cmd.startsWith("||", i)) {
+      if (c === "\n") {
+        // Skip each pending heredoc's body, through its terminator line.
+        for (const { tag, dash } of heredocs.splice(0)) {
+          const term = new RegExp(`\\n${dash ? "[ \\t]*" : ""}${tag}[ \\t]*(?=\\n|$)`, "g");
+          term.lastIndex = i;
+          const m = term.exec(cmd);
+          if (!m) return false; // unterminated: the rest is body
+          i = m.index + m[0].length - 1;
+        }
+      } else if (c !== ";") i++;
+      // Inside ( ) and { } groups a separator still splits; inside a loop,
+      // an if or a case it doesn't.
+      if (content && !nest.includes("word")) split = true;
+      content = false;
+      continue;
+    }
+    // A word, quoted string, substitution or operator: part of a command.
+    // Only a command's first word can open or close a compound command;
+    // sticky, so a long command isn't copied once per character.
+    const wordy = !dquote && /[^\s'"`\\$]/.test(c);
+    let word = "";
+    if (wordy && !content) {
+      WORD.lastIndex = i;
+      word = WORD.exec(cmd)[0];
+    }
+    const top = nest[nest.length - 1];
+    // A `)` closes only a `(`, so a case pattern's `)` closes nothing. A
+    // separator just before a group's close ends its last command, so it
+    // doesn't split.
+    if (wordy && ((c === ")" && top === "(") || (!content &&
+        ((top === "{" && word === "}") || (top === "word" && COMPOUND_CLOSE.test(word)))))) {
+      nest.pop();
+      i += c === ")" ? 0 : word.length - 1;
+      content = true;
+      split = false;
+      continue;
+    }
+    if (split) return true;
+    if (wordy && (c === "(" || (!content && COMPOUND_OPEN.test(word)))) {
+      nest.push(c === "(" ? "(" : word === "{" ? "{" : "word");
+      i += c === "(" ? 0 : word.length - 1;
+      content = false;
+      continue;
+    }
+    // After these a command starts, so a `{` there opens a group.
+    if (wordy && !content && KEYWORD.test(word)) {
+      i += word.length - 1;
+      continue;
+    }
+    content = true;
+  }
+  return false;
+}
+const WORD = /[^\s;&|()<>]*/y;
+const HEREDOC = /<<-?[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/y;
+const COMPOUND_OPEN = /^(?:if|while|until|for|case|select|\{)$/;
+const COMPOUND_CLOSE = /^(?:fi|done|esac)$/;
+const KEYWORD = /^(?:do|then|else|elif|!)$/;
 
 // ── audit trail ─────────────────────────────────────────────────────────────
 function record(verdict, reason, subject) {
@@ -475,12 +672,13 @@ function checkPath(filePath) {
   // so a link aliasing the policy file is caught too.
   const policyReal = canonicalPath(USER_POLICY);
   if (tool !== "Read" && (abs === resolve(expandHome(USER_POLICY)) || real === policyReal)) {
-    record("confirm", "edit of the guard's own policy", abs);
-    ask(
+    confirm(
+      "edit of the guard's own policy",
       `[keel] Editing keel's security policy:\n\n  ${abs}\n\n` +
         `This file is the guard's master switch — an allow rule here exempts\n` +
         `commands from every shipped protection. If you asked for this change,\n` +
         `approve it; if you didn't, deny it.`,
+      abs,
     );
   }
 
@@ -493,13 +691,14 @@ function checkPath(filePath) {
   // mechanism. A glob the user moved into their overlay's confirmRead turns
   // the shipped block into a prompt; writes to the same material stay blocked.
   if (tool === "Read" && hit(p.confirmRead)) {
-    record("confirm", "read of protected material", abs);
-    ask(
+    confirm(
+      "read of protected material",
       `[keel] Reading protected material:\n\n  ${abs}\n\n` +
         `Whatever is read lands in the transcript, which is sent to the model\n` +
         `provider — reading a secret is the first half of leaking it. You put\n` +
         `these files in ask-mode deliberately; if you didn't ask for this read,\n` +
         `deny it.`,
+      abs,
     );
   }
 
@@ -530,12 +729,13 @@ function checkPath(filePath) {
     block("read-only path", abs);
   }
   if (hit(p.confirmWrite)) {
-    record("confirm", "write to protected path", abs);
-    ask(
+    confirm(
+      "write to protected path",
       `[keel] Writing to a protected path:\n\n  ${abs}\n\n` +
         `Files here are load-bearing for security or identity — a bad write is\n` +
         `recoverable, but usually only after something else has already gone\n` +
         `wrong. If you didn't ask for this write, deny it.`,
+      abs,
     );
   }
 }
@@ -642,6 +842,12 @@ function checkDeletion(command, raw) {
  *     separator, redirect (2>/dev/null aside), substitution or glob, so
  *     nothing runs before the read, nothing changes directory (env -C,
  *     sudo -D, a spelled-out cd), and no word is hidden from this parse.
+ *   - or that same read piped (single `|`, never `||`; at most 4 segments)
+ *     into filters that read only stdin: grep/egrep/fgrep with one pattern,
+ *     head, tail, cut, sort, uniq, wc, nl, column -t, tr with two sets.
+ *     Each takes only allowlisted options and no file operand, and every
+ *     word is plain as above. No sed, awk, xargs or pager: nothing that can
+ *     open a file or run a command.
  *   - each option is on that reader's allowlist (no tail -f, grep -r or -f),
  *     and every operand (grep's pattern aside) is a .env path, not even a
  *     template, so no other file rides along: relative, ~/ or absolute, with no .. and
@@ -741,15 +947,61 @@ function matchesRemote(abs, deadline) {
   return work.status === 0 && work.out === shared.out;
 }
 
+// Filters a pipeline may pass the read through. Each reads stdin only: no
+// file operand, no option that opens, writes or runs anything. `operands` is
+// how many non-option words it takes (grep's pattern, tr's two sets).
+const ENV_FILTERS = {
+  grep: { opts: GREP_OPTS, operands: 1 },
+  egrep: { opts: GREP_OPTS, operands: 1 },
+  fgrep: { opts: GREP_OPTS, operands: 1 },
+  head: { opts: HEAD_OPTS, operands: 0 },
+  tail: { opts: HEAD_OPTS, operands: 0 },
+  cut: { opts: ENV_READERS.cut, operands: 0 },
+  sort: { opts: /^-[bdfghiMnrRsuV]+$/, operands: 0 },
+  uniq: { opts: /^-[cdiuD]+$/, operands: 0 },
+  wc: { opts: /^-[lwcmL]+$/, operands: 0 },
+  nl: { opts: null, operands: 0 },
+  column: { opts: /^-t$/, operands: 0 },
+  tr: { opts: null, operands: 2 },
+};
+
+/** True when these words are one allowed filter reading only stdin. */
+function stdinFilter(words) {
+  const f = Object.hasOwn(ENV_FILTERS, words[0]) ? ENV_FILTERS[words[0]] : null;
+  if (!f) return false;
+  let operands = 0;
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (w.length > 1 && w.startsWith("-") && operands === 0) {
+      if (NUMBER_OPTS[words[0]]?.includes(w)) {
+        if (!/^\d+$/.test(words[i + 1] ?? "")) return false;
+        i++;
+      } else if (!f.opts?.test(w)) {
+        return false;
+      }
+      continue;
+    }
+    operands++;
+  }
+  return operands === f.operands;
+}
+
 function onlyTrackedEnvFiles(raw) {
   if (process.env.KEEL_TRACKED_ENV_OFF === "1") return false;
   const cwd = typeof input?.cwd === "string" ? input.cwd : "";
   if (!cwd.startsWith("/")) return false;
+  // A pipeline splits on a single `|` only; `||` is a chain and stays
+  // unparsed. The first segment is the read, judged below; every later one
+  // must be a stdin-only filter.
+  if (raw.includes("||")) return false;
   // `2>/dev/null` is the one redirect let through: it sends stderr nowhere.
-  const words = raw.trim().split(/[ \t]+/).filter((w) => w !== "2>/dev/null");
+  const segments = raw.split("|").map((s) => s.trim().split(/[ \t]+/).filter((w) => w !== "2>/dev/null"));
+  if (segments.length > 4) return false;
+  if (!segments.every((ws) => ws.every((w) => PLAIN_WORD.test(w)))) return false;
+  if (!segments.slice(1).every(stdinFilter)) return false;
+  const words = segments[0];
   const reader = words[0];
   if (words.length < 2 || words.length > 32 || !Object.hasOwn(ENV_READERS, reader)) return false;
-  if (!words.every((w) => PLAIN_WORD.test(w))) return false;
   // Every operand is a file the command reads, so every one must be a .env
   // this check judges (or a template): no other file rides along. grep's
   // first operand is its pattern.
@@ -782,10 +1034,104 @@ function onlyTrackedEnvFiles(raw) {
   });
 }
 
+// ── pull requests to listed owners' repos (Bash) ────────────────────────────
+
+/**
+ * A pull request is judged by whose repo it targets, not by draft state
+ * (ADR-0006): a draft publishes the same content, and `gh pr ready` is not
+ * guarded. The confirm rule marked skipWhenOwnersListed (the shipped `gh pr
+ * create` rule) is skipped only when all of these hold:
+ *
+ *   - the whole command, message payloads stripped, is one `gh pr create`
+ *     with no separator, pipe, redirect, substitution, variable or backslash,
+ *     so nothing runs first and nothing hides a flag from this parse;
+ *   - every remote URL `git remote -v` prints (fetch and push, insteadOf
+ *     applied) is a github.com URL whose owner is on the overlay's
+ *     github.owners list, compared without regard to case. A remote that is
+ *     not plainly github.com keeps the confirm: gh can map an ssh host alias
+ *     to GitHub, and this check can't see that mapping;
+ *   - every remote's gh-resolved default (other than "base"), any -R/--repo
+ *     value and GH_REPO name a listed owner too;
+ *   - GH_HOST, if set, is github.com.
+ *
+ * Git is asked with ADR-0005's hardening (gitSays): time limits, no lazy
+ * fetch, fsmonitor off, protocol disabled, GIT_* dropped. No network call, and
+ * gh's credentials are never read. Remote config is local and rewritable, so
+ * this is a seatbelt against accidents, not a defence against an agent set on
+ * evading it. An empty or missing list keeps the confirm.
+ */
+const GITHUB_REMOTE =
+  /^(?:(?:https?|ssh|git):\/\/(?:[^@/\s]+@)?github\.com(?::\d+)?\/|(?:[^@/\s:]+@)?github\.com:)([A-Za-z0-9-]+)\/[A-Za-z0-9._-]+?(?:\.git)?\/?$/i;
+const REPO_ARG = /^(?:github\.com\/)?([A-Za-z0-9-]+)\/[A-Za-z0-9._-]+$/i;
+
+function githubOwners() {
+  const list = overlay?.github?.owners;
+  if (!Array.isArray(list)) return [];
+  return list.filter((o) => typeof o === "string" && o.trim()).map((o) => o.trim().toLowerCase());
+}
+
+function repoOwner(value) {
+  const v = String(value ?? "");
+  const m = GITHUB_REMOTE.exec(v) ?? REPO_ARG.exec(v);
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** The listed owners this PR targets, or null when the confirm must stand. */
+function prToListedOwners(raw) {
+  const owners = githubOwners();
+  if (owners.length === 0) return null;
+  const cwd = typeof input?.cwd === "string" ? input.cwd : "";
+  if (!cwd.startsWith("/")) return null;
+  // gh resolves an owner/repo shorthand (-R, GH_REPO) against GH_HOST, so a
+  // listed owner name on another host is not the owner's github.com repo.
+  const host = process.env.GH_HOST?.trim();
+  if (host && host.toLowerCase() !== "github.com") return null;
+
+  const text = stripMessagePayloads(raw).trim();
+  if (!/^gh[ \t]+pr[ \t]+create(?:[ \t]|$)/.test(text)) return null;
+  if (/[;&|<>`$\\\n\r]/.test(text)) return null;
+
+  const targets = [];
+  const words = text.split(/[ \t]+/);
+  for (let i = 3; i < words.length; i++) {
+    const w = words[i];
+    if (w === "--repo" || /^-[A-Za-z]*R$/.test(w)) targets.push(words[++i]);
+    else if (w.startsWith("--repo=")) targets.push(w.slice(7));
+    else if (/^-[A-Za-z]*R./.test(w)) targets.push(w.slice(w.indexOf("R") + 1));
+  }
+  if (process.env.GH_REPO !== undefined) targets.push(process.env.GH_REPO);
+
+  const deadline = Date.now() + 3000;
+  const remotes = gitSays(cwd, ["remote", "-v"], deadline);
+  if (remotes.status !== 0 || !remotes.out) return null;
+  for (const line of remotes.out.split("\n")) {
+    const m = /^\S+\t(\S+) \((?:fetch|push)\)$/.exec(line);
+    if (!m) return null;
+    targets.push(m[1]);
+  }
+  const resolved = gitSays(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"], deadline);
+  if (resolved.status !== 0 && resolved.status !== 1) return null;
+  for (const line of resolved.out ? resolved.out.split("\n") : []) {
+    const value = line.slice(line.indexOf(" ") + 1);
+    if (value !== "base") targets.push(value);
+  }
+
+  const matched = new Set();
+  for (const t of targets) {
+    const owner = repoOwner(t);
+    if (!owner || !owners.includes(owner)) return null;
+    matched.add(owner);
+  }
+  return [...matched];
+}
+
 // ── dispatch ────────────────────────────────────────────────────────────────
 if (tool === "Bash") {
   const raw = String(ti.command ?? "");
-  const scanned = unwrapInterpreters(stripEnvPrefix(stripMessagePayloads(scannableText(raw))));
+  // The chain split reads the text before interpreter unwrapping, which
+  // appends each payload on a line of its own: that newline is not a chain.
+  const normalised = stripEnvPrefix(stripMessagePayloads(scannableText(raw)));
+  const scanned = unwrapInterpreters(normalised);
 
   /**
    * The guard's own configuration is the one write the overlay cannot exempt,
@@ -827,8 +1173,8 @@ if (tool === "Bash") {
       /\b(?:node|deno|bun|python[0-9.]*|ruby|perl|php|ex|ed|vim?|awk|xargs|env|eval|source)\b/i;
     const mentioned = mentions.some((p) => scanned.includes(p));
     if (mentioned && (writeShape.test(scanned) || interpreter.test(scanned))) {
-      record("confirm", "shell write to the guard's own policy", raw);
-      ask(
+      confirm(
+        "shell write to the guard's own policy",
         `[keel] This command writes to keel's security policy:\n\n  ${canonical}\n\n` +
           `That file is the guard's master switch — an allow rule written there\n` +
           `exempts commands from every shipped protection, permanently and\n` +
@@ -837,6 +1183,7 @@ if (tool === "Bash") {
           `write here is how a compromised session takes its seatbelt off.\n` +
           `This confirmation cannot be exempted by the overlay, because the\n` +
           `overlay is the thing being edited.`,
+        raw,
       );
     }
   }
@@ -867,15 +1214,57 @@ if (tool === "Bash") {
   // that names it best; before confirm, because a protected deletion is a stop.
   checkDeletion(scanned, raw);
 
+  // The confirm rule that gates this command, if any: the first that matches
+  // and whose skip predicate doesn't apply. Found before the redirects,
+  // because a confirm with no safe rewrite wins over one: since #34 a secret
+  // file piped to curl matched the upload redirect first, and ADR-0006 keeps
+  // secret-file-to-network a confirm. Skips are logged only once no redirect
+  // fires, as before.
+  let gate = null;
+  const skipped = [];
   for (const r of compile(policy.bash?.confirm)) {
-    if (r.re.test(scanned)) {
-      if (r.skipWhenGitTracked && onlyTrackedEnvFiles(raw)) {
-        record("allowed", "a plain read of .env files tracked by git, not ignored, and identical to the remote's copy", raw);
+    if (!r.re.test(scanned)) continue;
+    if (r.skipWhenGitTracked && onlyTrackedEnvFiles(raw)) {
+      skipped.push("a plain read of .env files tracked by git, not ignored, and identical to the remote's copy");
+      continue;
+    }
+    if (r.skipWhenOwnersListed) {
+      const owners = prToListedOwners(raw);
+      if (owners) {
+        skipped.push(`a pull request to a repo owned by ${owners.join(", ")}, listed in github.owners in your policy overlay`);
         continue;
       }
-      record("confirm", r.reason, raw);
-      ask(`[keel] ${r.reason}\n\nCommand: ${raw.slice(0, 300)}\n\nProceed?`);
     }
+    gate = r;
+    break;
+  }
+
+  // A redirect refuses and names the safe form, so the agent retries without
+  // the human (ADR-0006). After the stops, so a catastrophe is reported as
+  // one; skipped when a confirm gates the command, because a rewrite can't
+  // answer what only the owner can.
+  if (!gate) {
+    for (const r of compile(policy.bash?.redirect)) {
+      if (r.re.test(scanned)) {
+        record("redirected", r.reason, raw);
+        redirect(r.reason, `Command: ${raw.slice(0, 300)}`);
+      }
+    }
+  }
+
+  for (const why of skipped) record("allowed", why, raw);
+  if (gate) {
+    // A confirm holds back only its own command (ADR-0006). Before any
+    // other conversion of the confirm, so only the gated step waits.
+    if (!gate.noChainSplit && chainsCommands(normalised)) {
+      record("redirected", `run alone: ${gate.reason}`, raw);
+      redirect(
+        `${gate.reason}. This command is chained (&&, ||, ; or a newline), so the confirm would hold back the whole chain.`,
+        `Rewrite and retry: run the other commands as their own Bash calls first, then run the gated command alone, so only it waits for approval.\n` +
+          `Command: ${raw.slice(0, 300)}`,
+      );
+    }
+    confirm(gate.reason, `[keel] ${gate.reason}\n\nCommand: ${raw.slice(0, 300)}\n\nProceed?`, raw);
   }
   for (const r of compile(policy.bash?.alert)) {
     if (r.re.test(scanned)) record("alert", r.reason, raw);

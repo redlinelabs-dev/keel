@@ -14,7 +14,7 @@ The point is leverage, not bulk — a minimal customization of the stock tool th
 a second brain across projects and machines, without keel ever becoming a second
 product you maintain.
 
-> **Status:** v0.11, personal tool built in the open. Issues and PRs welcome and may be
+> **Status:** v0.12, personal tool built in the open. Issues and PRs welcome and may be
 > politely declined. Fork freely; that's what the licence is for.
 
 ---
@@ -82,51 +82,161 @@ break your workflow is a guard you'll eventually disable.
 ### Security guard
 
 Blocks irreversible catastrophe — recursive deletes of the filesystem root or a
-system directory, `mkfs`, raw writes to block devices, fork bombs — and asks before
-exfiltration-shaped commands: piping a remote script into a shell, uploading a
-credential file over HTTP, copying an ssh key to a remote host, force pushes,
-publishing local content to a gist.
+system directory, `mkfs`, raw writes to block devices, fork bombs — and confirms with you before
+exfiltration-shaped commands: piping a secret file to the network, copying an ssh key to
+a remote host, force pushes, publishing local content to a gist. Where a shell command
+has a safe form, it redirects instead (below).
 
-An environment dump is blocked with a rewrite instead of asked about: the block's reason
-reaches the agent, which retries, while an ask stops you. The block needs `env` or
+An environment dump is redirected instead of confirmed: the guard refuses the command
+with a reason that names the rewrite (name the variable you need, write `[e]nv` in a
+search pattern, or `compgen -e` for names only), and the agent retries without you. Two
+rules in the policy's `bash.redirect` section do this. The first needs `env` or
 `printenv` where a command starts (the line's start, after `;`, `&`, `|`, `(`, a backtick
 or `$(`, or opening an `ssh` command's quoted string; optionally behind `sudo`, `command`,
 `exec`, `busybox`, `nohup` or `time` with bare flags, or from `/bin`, `/sbin` or their
-`/usr` and `/usr/local` forms), right before `|`, `>` or the end. The reason
-shows how to search for the word without dumping (`[e]nv`). Outside command position the
-same words ask instead (behind `ssh`, `timeout` or `docker exec`, in a `{ }` group, run
-from a path such as `/opt/env` or `./env`, or as a bare argument), except a quoted pattern
-that opens with `env|`, of a `grep`, `rg`, `ag` or `ack` that starts the command
-(`grep -E "env|hook"`), and a path to a directory named `env` given as an argument
-(`ls apps/env`). A quoted `|` reads as a command start, so `"hook|env|secret"` blocks with
-the rewrite: the agent retries, you aren't asked.
+`/usr` and `/usr/local` forms), right before `|`, `>` or the end. The second covers the
+same words outside command position (behind `ssh`, `timeout` or `docker exec`, in a `{ }`
+group, run from a path such as `/opt/env` or `./env`, or as a bare argument, where its
+reason adds `./env` or `env/` for a directory), except a quoted pattern that opens with
+`env|`, of a `grep`, `rg`, `ag` or `ack` that starts the command (`grep -E "env|hook"`),
+and a path to a directory named `env` given as an argument (`ls apps/env`). A quoted `|`
+reads as a command start, so `"hook|env|secret"` is redirected to `[e]nv`.
 Both are pattern checks on the command text, so some shapes reach neither (`"env" | grep`,
 `x=$(env)`, `scripts/env` without `./`, `stdbuf /opt/env`), and `bash.allow` exempts either.
 
+`rm` with `-r`/`-f` (or `--recursive`/`--force`) on a path built from a variable is
+redirected too: an empty variable turns `rm -rf "$DIR/x"` into `rm -rf /x`. The reason
+names the rewrite: guard each variable as `"${VAR:?}"`, so an empty one stops the
+command, or use a literal path. The rule needs `rm` where a command starts (the line's
+start, after `;`, `&`, `|`, `(`, `{` or a backtick, or after `do`, `then`, `else`,
+`xargs`, `sudo` or `exec`) and a `$NAME`, `${NAME}` or positional parameter (`$1`, `$@`,
+`$*`, guarded as `"${1:?}"`; `"$@"` has no guarded form, so the reason names a loop,
+`for f in "$@"; do rm -rf -- "${f:?}"; done`) later in the same command. It doesn't reach `$(...)` or
+`${NAME:-default}`. `rm -rf $HOME` and its kin
+still hit the catastrophe block, which runs first.
+
+Four more shell-command rules redirect, each with the pattern it had as a confirm, except
+that the compose rule now lets `--services` through as it did `--quiet`:
+
+- `curl` or `wget` sending data (`-d`, `--data`, `--json`, `-F`, `-T`, `--post-data`) with
+  a secret-sounding word (`.env`, a key path, `secret`, `token`, `password`, `.pem`) later
+  on the same line is redirected to curl alone on its own line, with no such words on it,
+  retried in a shell loop rather than with `--retry-delay`.
+- Uploading a local file over HTTP (`-T`, `-d @file`, `-F name=@file`, `--post-file`) is
+  redirected to sending the body inline, or, for text that mentions curl, to writing it
+  with the Edit or Write tool rather than a heredoc.
+- `docker compose config` is redirected to `config --quiet` or `config --services`.
+- `git config --list` is redirected to `git config --get <key>`.
+
+The first two reasons tell the agent to stop and ask you when the data really is a
+credential or a file that has to leave the machine; a reason is text the agent reads, so
+that part is instruction, not enforcement. A command that also matches a confirm rule has
+no safe rewrite, so the confirm wins: `cat .env | curl -d @- …` and `curl -d "$(cat .env)" …`
+are confirmed as a secret file sent to the network, not redirected.
+
+`bash.redirect` is checked after the blocks (`bash.blocked` and protected deletions), and
+only when no `bash.confirm` rule matches the command (a confirm skipped for a tracked `.env`
+or a listed owner doesn't count). A redirect exits like a block, with `REDIRECTED`, the
+reason and, like a block, the `bash.allow` entry that would exempt it and your overlay's
+path on stderr, and the guard's log records the verdict `redirected`. Your overlay can add
+redirects of its own, each a `pattern` and a `reason` that names the safe form.
+
+If your overlay already redirected these by hand, as `bash.blocked` or `bash.redirect`
+copies, `keel doctor` names each copy by its reason. An overlay block runs before every
+redirect, so a copy coarser than the shipped pattern keeps catching what the shipped rule
+lets through. A rule counts as a copy when its pattern catches every sample command
+listed for one shipped redirect in `policy/redirect-examples.json`; that is a sample, not
+a proof, so a broader rule (all of `curl`) is named too. The same file lists each shipped
+redirect's rewrites and near misses that pass; doctor runs a named rule against those as
+well and says which it catches, since removing it lets them through.
+`keel doctor --clean-overlay yes` removes the named rules after copying the overlay to
+`policy.json.keel-backup-<date>-<time>`, and prints the `cp` that undoes it. Without that flag, or a yes at a terminal, doctor
+writes nothing. It reads only `bash.blocked` and `bash.redirect`; your other rules and keys
+are kept.
+
+When a `bash.confirm` rule matches a command that chains others with `&&`, `||`, `;` or a
+newline, the guard redirects instead of confirming: the reason names the rule and tells the
+agent to run the other commands first and the gated one alone, so only that one waits for
+you. `git push && gh pr create` used to hold the push behind the PR's confirm. Separators
+inside quotes, `$( )`, backticks, a comment, a heredoc body, a stripped commit message or
+PR title and body, or a loop, `if` or `case` don't count, and neither do a pipe or a lone
+`&`, because the pipe is often the danger itself. Separators inside a `( )` subshell or a
+`{ }` group do count, unless they also sit inside a loop, `if` or `case`:
+`(git push && gh pr create)` would stall the same way, and its parts can run alone.
+
+A confirm rule with `"noChainSplit": true` always confirms instead. Eight shipped rules
+have it, because their terms can sit in separate chained commands, so no piece of a split
+would match: sourcing a secrets file and then sending an authenticated request (the chain
+is the shape it catches), reading an MCP server's credentials, sending command-substituted
+secrets, the three that render or archive key and credential material, and the two that
+catch an interpreter naming key or credential paths. The split is logged as `redirected`,
+and `bash.allow` exempts a chained command like any other.
+
+Piping a script from `curl` or `wget` straight into `sh`, `bash`, `zsh`, `python` or
+`perl` is redirected too: download it to a file, read it, then run the file. This one
+moves the check rather than keeping it with you. You used to be asked, and those confirms
+were mostly approved unread; now the agent reads the script, and nothing guards running
+the downloaded file. Shapes that read the download as data pass (`python3 -c`,
+`python3 -m`, `perl -e`, `bash -c`, or a script file named as an argument).
+
 Printing a `.env` or `.env.<suffix>` file with a reader such as `cat`, `grep` or `less`
-asks; templates (`.env.example`, `.sample`, `.template`, `.dist`) pass. The ask is skipped
+confirms; templates (`.env.example`, `.sample`, `.template`, `.dist`) pass. The confirm is skipped
 for one shape: the whole command is a single `cat`, `head`, `tail`, `grep`, `nl`, `tac`,
 `cut`, `column` or `strings` with plain, unquoted words (`2>/dev/null` allowed), options
 from a short list per reader (no `tail -f`, `grep -r` or `grep -f`), and no file operand
-other than `.env` files (not even a template). Git must say every one of those `.env` files is
+other than `.env` files (not even a template). That read may be piped (single `|`, up to
+four segments) into `grep` with one pattern, `head`, `tail`, `cut`, `sort`, `uniq`, `wc`, `nl`,
+`column -t` or `tr`, each reading only its input, never a file. Git must say every one of those `.env` files is
 tracked, not matched by an ignore rule, and identical to the copy on the branch's upstream
 or `origin/HEAD`, whichever is a remote-tracking ref. That copy is what everyone with the
 repo already has; the real values usually sit in an ignored `.env.local`, which still
-asks, as does a `.env` edited or committed locally but not pushed. The path must be a
+confirms, as does a `.env` edited or committed locally but not pushed. The path must be a
 regular file reached without `..` or a symlinked directory, resolved from the working
-directory the hook event reports. Anything else keeps the ask: a second command, a
+directory the hook event reports. Anything else keeps the confirm: a second command, a
 redirect, quotes, a variable, a wrapper such as `env` or `sudo`, a git error, or more than
 3 seconds of checking. The git calls run with the repo's fsmonitor, clean filters and lazy
 fetch off; `KEEL_TRACKED_ENV_OFF=1` turns the skip off. The Read tool is not gated on
 `.env` files at all.
 
+`gh pr create` confirms unless the pull request goes to a repo whose owner you listed under
+`github.owners` in your policy overlay (`{ "github": { "owners": ["you", "your-org"] } }`,
+compared without regard to case). `keel setup` can fill the list: with `gh` installed and
+signed in, it asks `gh` for your login and orgs, shows them, and adds the ones not yet
+listed after you say yes. That is setup's network call; the guard itself only reads the
+list. Draft or not makes no difference. The confirm is skipped only
+when the whole command is one `gh pr create` with no separator, pipe, redirect, variable or
+substitution outside its quoted title and body; every URL `git remote -v` prints is a
+`github.com` URL with a listed owner; and any `-R`/`--repo`, `GH_REPO` or `gh-resolved`
+default names a listed owner too. A remote on another host, an ssh host alias included,
+or a `GH_HOST` other than `github.com`, keeps the confirm. Git is asked with the same hardening as the `.env` check, with no network
+call and no reading of `gh`'s credentials. Remote config is local and an agent can rewrite
+it, so this is a seatbelt against accidents, not a defence against an agent set on evading
+it. An empty or missing list keeps the confirm. `gh gist create` always confirms, because a gist can
+be public whoever owns it.
+
+For a run you won't be there to answer, launch with `KEEL_GUARD_UNATTENDED=1 claude`.
+Every point where the guard would confirm with you then blocks instead: shell-command confirms,
+`paths.confirmRead` and `paths.confirmWrite`, and edits or shell writes to your policy
+overlay. The block's reason tells the agent to skip that step, list it in its final report
+with the command or path, and carry on with other work; that part is instruction text the
+agent reads, while the block itself is enforced. The step doesn't run, so this is stricter
+than a confirm, never looser. A chained confirm is split first, so only the gated command gets
+skipped. Only the value `1` turns it on, and the guard never infers it from Claude Code's
+permission mode. Set it for one launch rather than in `settings.json`'s `env` block, which
+would make every session unattended. Each skipped step is logged with the verdict
+`unattended` and the rule's reason, so in the morning
+`grep '"verdict":"unattended"' ~/.claude/keel/activity/security-*.jsonl` lists them
+(the directory is `$KEEL_ACTIVITY_DIR` if you set one), each with its time, tool, the
+command or path, and the session's first 8 characters. Blocks, redirects and `bash.allow`
+work as before, and `KEEL_GUARD_OFF=1` still turns the whole guard off.
+
 An agent that edits a file through the shell (`sed -i`, a `python - <<EOF` script)
-puts the new text in the command, so a test that mentions an attack shape gets asked
-about. The guard can't tell that apart from the real thing, so the fix is instruction
+puts the new text in the command, so a test that mentions an attack shape gets a
+confirm. The guard can't tell that apart from the real thing, so the fix is instruction
 text. `keel doctor` checks your global CLAUDE.md for a paragraph that mentions the Edit
 or Write tool together with `sed` or heredocs, and counts how many of the guard's
-shell-command asks in the last 7 days were shaped like `sed -i` or a heredoc script
-(heredoc bodies, such as commit messages, aren't read). It is a text match and a count by
+shell-command confirms in the last 7 days were shaped like `sed -i` or a heredoc script
+(an `unattended` block counts as the confirm it replaced; heredoc bodies, such as commit messages, aren't read). It is a text match and a count by
 command shape, advisory only; `KEEL_EDIT_CHECK_OFF=1` turns it off.
 
 Those exfiltration rules are why this exists rather than deferring to
@@ -137,7 +247,7 @@ payload". Run both — the deny list is a cheaper, earlier stop where it applies
 Private key and credential material (`~/.ssh/id_*`, `~/.aws/credentials`, and
 kin) is **zero-access by default** — reads and writes blocked, public keys
 exempt — and the block message itself documents the demotion: move the glob
-into your policy's `paths.confirmRead` and reads become reasoned prompts
+into your policy's `paths.confirmRead` and reads become reasoned confirms
 instead of walls. Rare workflows get free reign; never by accident.
 
 It distinguishes **data from code in a heredoc**. Writing a Dockerfile that happens
@@ -155,7 +265,8 @@ Because the shipped policy lives in the plugin cache — which updates replace
 wholesale — editing it there isn't a real escape hatch. Yours lives at
 `~/.config/keel/policy.json`, survives updates, and can both add rules and
 **exempt** shipped ones via `bash.allow` — or `paths.allow` for path rules —
-checked first and winning outright. A block tells you that file's path and the shape to write. An escape
+checked first and winning outright over the bash blocks, redirects and confirms (not
+the confirm on a write to that file itself). A block tells you that file's path and the shape to write. An escape
 hatch documented only in the source isn't one. `KEEL_GUARD_OFF=1` still disables
 the guard entirely.
 
@@ -317,7 +428,10 @@ keel log       your activity records; --json feeds the week skill       (read-on
 keel search    what a Hindsight bank holds on a query, with sources;
                feeds the reflect skill. Logs each search's latency
                locally; --stats reads the log back
-keel doctor    verify prerequisites; exit 1 on problems                 (read-only)
+keel doctor    verify prerequisites; exit 1 on problems
+               (read-only, except --clean-overlay yes, which removes
+                policy-overlay rules a shipped redirect covers, after a
+                dated backup, and prints the undo)
 keel retain-id the id a memory file should be retained under, so the     (read-only)
                address is computed instead of remembered; --audit
                compares the Hindsight bank against the files on disk
@@ -327,6 +441,10 @@ keel settings  recommended posture, each rule explained and linked
 keel setup     names this machine and wires the adapters, writing to
                settings.json, the one user-level file Claude Code reads
                (--device <name> sets the activity-log device non-interactively)
+               with gh signed in, it also shows your GitHub login and orgs
+               and adds them to github.owners in your policy overlay on a
+               yes (--github-owners yes; a dated backup first, and prints
+               the undo)
 keel update    pull the latest keel + any installed bridge plugins
                (the update slice of install.sh; the script stays the
                 full-ceremony path for backup, reset, and first install)
