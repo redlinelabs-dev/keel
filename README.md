@@ -87,21 +87,27 @@ exfiltration-shaped commands: piping a remote script into a shell, uploading a
 credential file over HTTP, copying an ssh key to a remote host, force pushes,
 publishing local content to a gist.
 
-An environment dump is blocked with a rewrite instead of asked about: the block's reason
-reaches the agent, which retries, while an ask stops you. The block needs `env` or
+An environment dump is redirected instead of asked about: the guard refuses the command
+with a reason that names the rewrite (name the variable you need, write `[e]nv` in a
+search pattern, or `compgen -e` for names only), and the agent retries without you. Two
+rules in the policy's `bash.redirect` section do this. The first needs `env` or
 `printenv` where a command starts (the line's start, after `;`, `&`, `|`, `(`, a backtick
 or `$(`, or opening an `ssh` command's quoted string; optionally behind `sudo`, `command`,
 `exec`, `busybox`, `nohup` or `time` with bare flags, or from `/bin`, `/sbin` or their
-`/usr` and `/usr/local` forms), right before `|`, `>` or the end. The reason
-shows how to search for the word without dumping (`[e]nv`). Outside command position the
-same words ask instead (behind `ssh`, `timeout` or `docker exec`, in a `{ }` group, run
-from a path such as `/opt/env` or `./env`, or as a bare argument), except a quoted pattern
-that opens with `env|`, of a `grep`, `rg`, `ag` or `ack` that starts the command
-(`grep -E "env|hook"`), and a path to a directory named `env` given as an argument
-(`ls apps/env`). A quoted `|` reads as a command start, so `"hook|env|secret"` blocks with
-the rewrite: the agent retries, you aren't asked.
+`/usr` and `/usr/local` forms), right before `|`, `>` or the end. The second covers the
+same words outside command position (behind `ssh`, `timeout` or `docker exec`, in a `{ }`
+group, run from a path such as `/opt/env` or `./env`, or as a bare argument, where its
+reason adds `./env` or `env/` for a directory), except a quoted pattern that opens with
+`env|`, of a `grep`, `rg`, `ag` or `ack` that starts the command (`grep -E "env|hook"`),
+and a path to a directory named `env` given as an argument (`ls apps/env`). A quoted `|`
+reads as a command start, so `"hook|env|secret"` is redirected to `[e]nv`.
 Both are pattern checks on the command text, so some shapes reach neither (`"env" | grep`,
 `x=$(env)`, `scripts/env` without `./`, `stdbuf /opt/env`), and `bash.allow` exempts either.
+
+`bash.redirect` is checked after the blocks (`bash.blocked` and protected deletions) and
+before `bash.confirm`. A redirect exits like a block, with `REDIRECTED` and the reason on
+stderr, and the guard's log records the verdict `redirected`. Your overlay can add
+redirects of its own, each a `pattern` and a `reason` that names the safe form.
 
 Printing a `.env` or `.env.<suffix>` file with a reader such as `cat`, `grep` or `less`
 asks; templates (`.env.example`, `.sample`, `.template`, `.dist`) pass. The ask is skipped
@@ -168,7 +174,8 @@ Because the shipped policy lives in the plugin cache — which updates replace
 wholesale — editing it there isn't a real escape hatch. Yours lives at
 `~/.config/keel/policy.json`, survives updates, and can both add rules and
 **exempt** shipped ones via `bash.allow` — or `paths.allow` for path rules —
-checked first and winning outright. A block tells you that file's path and the shape to write. An escape
+checked first and winning outright over the bash blocks, redirects and confirms (not
+the confirm on a write to that file itself). A block tells you that file's path and the shape to write. An escape
 hatch documented only in the source isn't one. `KEEL_GUARD_OFF=1` still disables
 the guard entirely.
 

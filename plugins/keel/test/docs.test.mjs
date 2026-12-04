@@ -184,6 +184,16 @@ test("claims the audit proved false stay dead", () => {
   }
 });
 
+// #33 moved both environment-dump rules into bash.redirect: the README had
+// described one as a block and the other as an ask, both now false.
+test("the README describes environment dumps as redirected, by the section that does it", () => {
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  assert.doesNotMatch(readme, /environment dump is blocked/i);
+  assert.doesNotMatch(readme, /same words ask instead/i);
+  assert.match(readme, /environment dump is redirected/i);
+  assert.match(readme, /`bash\.redirect`/);
+});
+
 // The re-audit found "v0.4" alive on the site while everything else said 0.5 —
 // the version test checked the README and manifests but not the pages. Same
 // disease, wider net, again.

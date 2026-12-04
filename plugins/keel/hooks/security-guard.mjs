@@ -132,6 +132,16 @@ function block(reason, detail) {
 }
 
 /**
+ * Refuse, naming the safe rewrite (ADR-0006). The same exit-2 signal as a
+ * block, labelled differently so the agent reads it as "retry like this", not
+ * "stop". The reason carries the rewrite; nothing here offers a way around it.
+ */
+function redirect(reason, detail) {
+  process.stderr.write(`[keel] REDIRECTED: ${reason}\n${detail ? `\n${detail}\n` : ""}`);
+  process.exit(2);
+}
+
+/**
  * Hand the decision to the human — the documented PreToolUse shape.
  *
  * An earlier version emitted a top-level `{"decision": "ask"}`, a shape that
@@ -216,6 +226,7 @@ if (!policy || typeof policy !== "object" || !policy.bash || typeof policy.bash 
  *                 Checked first and wins outright. This is the control you keep
  *                 when a shipped rule is wrong for your machine.
  *   bash.blocked  additional rules, appended to the shipped ones.
+ *   bash.redirect likewise.
  *   bash.confirm  likewise.
  *   github.owners GitHub owners whose repos `gh pr create` may target without
  *                 a confirm (see prToListedOwners). Read from the overlay only;
@@ -256,6 +267,7 @@ if (overlay) {
     bash: {
       ...policy.bash,
       blocked: merge("bash", "blocked"),
+      redirect: merge("bash", "redirect"),
       confirm: merge("bash", "confirm"),
       alert: merge("bash", "alert"),
       // Merged like every other section. An earlier version REPLACED the allow
@@ -960,6 +972,17 @@ if (tool === "Bash") {
   // After the shipped block rules, so `rm -rf ~` reports the catastrophe rule
   // that names it best; before confirm, because a protected deletion is a stop.
   checkDeletion(scanned, raw);
+
+  // A redirect refuses and names the safe form, so the agent retries without
+  // the human (ADR-0006). After the stops, so a catastrophe is reported as
+  // one; before confirm, because a command with a safe form is never offered
+  // to the human in its dangerous one.
+  for (const r of compile(policy.bash?.redirect)) {
+    if (r.re.test(scanned)) {
+      record("redirected", r.reason, raw);
+      redirect(r.reason, `Command: ${raw.slice(0, 300)}`);
+    }
+  }
 
   for (const r of compile(policy.bash?.confirm)) {
     if (r.re.test(scanned)) {
