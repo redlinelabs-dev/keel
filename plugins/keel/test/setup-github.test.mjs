@@ -21,7 +21,7 @@ import "./hermetic.mjs";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, chmodSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -70,9 +70,12 @@ const setup = (w, ...args) =>
 
 const read = (w) => JSON.parse(readFileSync(w.file, "utf-8"));
 const done = (w) => rmSync(w.root, { recursive: true, force: true });
+const backups = (w) => readdirSync(dirname(w.file)).filter((n) => n.startsWith("policy.json.keel-backup"));
 
 describe("keel setup: GitHub owners, gh signed in", () => {
-  test("consent writes the owners, backs up the overlay, keeps the rest", () => {
+  // The same writer as doctor's clean-up (#32 review): a dated backup, a temp
+  // file renamed over the overlay, and the undo printed.
+  test("consent writes the owners, backs up the overlay, keeps the rest, prints the undo", () => {
     const before = { bash: { allow: [{ pattern: "^make test$", reason: "mine" }] } };
     const w = world({ gh: SIGNED_IN, overlay: before });
     const r = setup(w, "--github-owners", "yes");
@@ -80,17 +83,35 @@ describe("keel setup: GitHub owners, gh signed in", () => {
     const after = read(w);
     assert.deepEqual(after.github.owners, ["JimmayVV", "redlinelabs-dev", "acme-co"]);
     assert.deepEqual(after.bash, before.bash, "other overlay content must survive");
-    assert.deepEqual(JSON.parse(readFileSync(`${w.file}.keel-backup`, "utf-8")), before, "backup holds the pre-run overlay");
-    assert.match(r.stdout, /keel-backup/, "the undo is printed");
+    const b = backups(w);
+    assert.equal(b.length, 1, r.stdout);
+    assert.match(b[0], /^policy\.json\.keel-backup-\d{8}-\d{6}$/);
+    const backup = join(dirname(w.file), b[0]);
+    assert.deepEqual(JSON.parse(readFileSync(backup, "utf-8")), before, "backup holds the pre-run overlay");
+    const undo = r.stdout.split("\n").find((l) => /undo:/.test(l));
+    assert.ok(undo?.includes(`cp '${backup}' '${w.file}'`), r.stdout);
+    assert.deepEqual(readdirSync(dirname(w.file)).filter((n) => n.includes("keel-tmp")), [], "no temp file left");
     done(w);
   });
 
-  test("consent with no overlay yet creates one holding only the owners", () => {
+  test("consent with no overlay yet creates one holding only the owners, and prints the undo", () => {
     const w = world({ gh: SIGNED_IN });
     const r = setup(w, "--github-owners", "yes");
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.deepEqual(read(w), { github: { owners: ["JimmayVV", "redlinelabs-dev", "acme-co"] } });
+    assert.deepEqual(backups(w), [], "nothing to back up");
+    const undo = r.stdout.split("\n").find((l) => /undo:/.test(l));
+    assert.ok(undo?.includes(`rm '${w.file}'`), r.stdout);
     done(w);
+  });
+
+  test("y and a bare flag count as consent, as in doctor", () => {
+    for (const args of [["--github-owners", "y"], ["--github-owners"]]) {
+      const w = world({ gh: SIGNED_IN });
+      const r = setup(w, ...args);
+      assert.deepEqual(read(w).github.owners, ["JimmayVV", "redlinelabs-dev", "acme-co"], `${args.join(" ")}\n${r.stdout}`);
+      done(w);
+    }
   });
 
   test("without consent the list is shown and nothing is written", () => {
@@ -110,7 +131,7 @@ describe("keel setup: GitHub owners, gh signed in", () => {
     const r = setup(w, "--github-owners", "no");
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.deepEqual(read(w), overlay);
-    assert.equal(existsSync(`${w.file}.keel-backup`), false, "no write, so no backup");
+    assert.deepEqual(backups(w), [], "no write, so no backup");
     done(w);
   });
 

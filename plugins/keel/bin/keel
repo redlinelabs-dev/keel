@@ -1354,6 +1354,52 @@ function policyOverlayPath() {
 }
 
 /**
+ * The overlay as the guard reads it: { overlay } (an empty one when the file
+ * is missing, with missing: true), or { error } for a file the guard would
+ * fail closed on. Setup and doctor both read it through here.
+ */
+function loadOverlay(file) {
+  if (!existsSync(file)) return { overlay: {}, missing: true };
+  try {
+    const overlay = JSON.parse(readFileSync(file, "utf-8"));
+    if (!overlay || typeof overlay !== "object" || Array.isArray(overlay)) throw new Error("not an object");
+    return { overlay };
+  } catch (e) {
+    return { error: String(e?.message ?? e) };
+  }
+}
+
+/** A consent flag or typed answer: yes, y and a bare flag (true) mean "yes". */
+function consentAnswer(raw) {
+  const a = String(raw ?? "").trim().toLowerCase();
+  return a === "y" || a === "true" ? "yes" : a;
+}
+
+/**
+ * The one writer for the overlay, used by setup and doctor. The guard reads
+ * this file on every tool call and refuses every shell command while it is
+ * broken, so: a dated copy first (never overwriting an earlier one), then a
+ * temp file renamed over it, then `done`, the backup and the undo printed.
+ * Returns the backup path, or null when there was no overlay to back up.
+ */
+function writeOverlay(file, overlay, { indent = "  ", done }) {
+  let backup = null;
+  if (existsSync(file)) {
+    backup = `${file}.keel-backup-${stamp()}`;
+    for (let n = 2; existsSync(backup); n++) backup = `${file}.keel-backup-${stamp()}-${n}`;
+    copyFileSync(file, backup);
+  }
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.keel-tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(overlay, null, 2) + "\n");
+  renameSync(tmp, file);
+  console.log(`${indent}${c.green("✔")} ${done}`);
+  if (backup) console.log(`${indent}backup: ${backup.replace(homedir(), "~")}`);
+  console.log(`${indent}undo: ${backup ? `cp ${shQuote(backup)} ${shQuote(file)}` : `rm ${shQuote(file)}`}`);
+  return backup;
+}
+
+/**
  * The signed-in GitHub login and its orgs, from `gh`. A network call, so it
  * lives here at setup time and never in the guard hook, which reads the list
  * from the overlay and nothing else. Returns { owners } or { why } with the
@@ -1387,15 +1433,10 @@ async function githubOwnersStep(flags, interactive, rl) {
   console.log(`${c.bold("GitHub owners")}`);
   console.log(`  ${c.dim("gh pr create goes through without a prompt for repos these own.")}`);
 
-  let overlay = {};
-  if (existsSync(file)) {
-    try {
-      overlay = JSON.parse(readFileSync(file, "utf-8"));
-      if (!overlay || typeof overlay !== "object" || Array.isArray(overlay)) throw new Error("not an object");
-    } catch {
-      console.log(`  ${c.yellow("⚠")} ${file} is not valid JSON — left alone; fix it, then re-run setup\n`);
-      return;
-    }
+  const { overlay, error } = loadOverlay(file);
+  if (error) {
+    console.log(`  ${c.yellow("⚠")} ${file} is not valid JSON — left alone; fix it, then re-run setup\n`);
+    return;
   }
   const listed = Array.isArray(overlay.github?.owners) ? overlay.github.owners.filter((o) => typeof o === "string") : [];
   if (listed.length) console.log(`  ${c.green("✔")} listed: ${listed.join(", ")}`);
@@ -1416,10 +1457,8 @@ async function githubOwnersStep(flags, interactive, rl) {
   console.log(`  gh reports: ${found.owners.join(", ")}`);
   console.log(`  ${listed.length ? "would add" : "would write"}: ${fresh.join(", ")} ${c.dim(`→ ${file}`)}`);
 
-  let answer = String(flags["github-owners"] ?? "").toLowerCase();
-  if (answer === "true") answer = "yes"; // a bare --github-owners
-  if (!answer && interactive) answer = (await rl.question(`  Save them? [y/N] `)).trim().toLowerCase();
-  if (answer === "y") answer = "yes";
+  let answer = consentAnswer(flags["github-owners"]);
+  if (!answer && interactive) answer = consentAnswer(await rl.question(`  Save them? [y/N] `));
   if (answer !== "yes") {
     const how = answer ? "declined" : "pass --github-owners yes to save them";
     console.log(`  ${c.dim(`not written — ${how}`)}\n`);
@@ -1427,12 +1466,7 @@ async function githubOwnersStep(flags, interactive, rl) {
   }
 
   overlay.github = { ...(overlay.github ?? {}), owners: [...listed, ...fresh] };
-  const backedUp = existsSync(file);
-  backupOnce(file);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(overlay, null, 2) + "\n");
-  console.log(`  ${c.green("✔")} written to github.owners`);
-  if (backedUp) console.log(`  ${c.dim(`previous overlay saved to ${file}.keel-backup`)}`);
+  writeOverlay(file, overlay, { indent: "  ", done: "written to github.owners" });
   console.log("");
 }
 
@@ -2049,16 +2083,12 @@ function redundantOverlayRules(overlay, shipped) {
 async function overlayRedundancyCheck(flags) {
   const file = policyOverlayPath();
   const where = file.replace(homedir(), "~");
-  if (!existsSync(file)) return 0;
-  let text, overlay;
-  try {
-    text = readFileSync(file, "utf-8");
-    overlay = JSON.parse(text);
-    if (!overlay || typeof overlay !== "object" || Array.isArray(overlay)) throw new Error("not an object");
-  } catch (e) {
+  const { overlay, missing, error } = loadOverlay(file);
+  if (missing) return 0;
+  if (error) {
     console.log(`  ${c.red("✖")} policy overlay is not valid JSON — the guard refuses every shell command while it is broken`);
     console.log(`      file:  ${where}`);
-    console.log(`      error: ${String(e?.message ?? e)}`);
+    console.log(`      error: ${error}`);
     console.log(`      fix: correct the JSON, or move the file aside to fall back to the shipped policy`);
     return 1;
   }
@@ -2085,23 +2115,18 @@ async function overlayRedundancyCheck(flags) {
   console.log(`      ${c.dim("an overlay block runs before every redirect, so a copy coarser than the shipped pattern")}`);
   console.log(`      ${c.dim("keeps catching commands the shipped rule lets through; judged by sample commands, so read each")}`);
 
-  let answer = String(flags["clean-overlay"] ?? "").toLowerCase();
-  if (answer === "true") answer = "yes"; // a bare --clean-overlay
+  let answer = consentAnswer(flags["clean-overlay"]);
   if (!answer && stdin.isTTY) {
     const rl = createInterface({ input: stdin, output: stdout });
-    answer = ((await ask1(rl, `      Remove them? [y/N] `)) ?? "").trim().toLowerCase();
+    answer = consentAnswer(await ask1(rl, `      Remove them? [y/N] `));
     rl.close();
   }
-  if (answer === "y") answer = "yes";
   if (answer !== "yes") {
     if (answer) console.log(`      ${c.dim("not removed — declined")}`);
     console.log(`      fix: keel doctor --clean-overlay yes ${c.dim("(backs the overlay up first and prints the undo)")}`);
     return 0;
   }
 
-  let backup = `${file}.keel-backup-${stamp()}`;
-  for (let n = 2; existsSync(backup); n++) backup = `${file}.keel-backup-${stamp()}-${n}`;
-  copyFileSync(file, backup);
   for (const section of ["blocked", "redirect"]) {
     const drop = new Set(found.filter((f) => f.section === section).map((f) => f.index));
     if (!drop.size) continue;
@@ -2109,14 +2134,10 @@ async function overlayRedundancyCheck(flags) {
     if (kept.length) overlay.bash[section] = kept;
     else delete overlay.bash[section];
   }
-  // Written beside and renamed over: the guard reads this file on every tool
-  // call, and a half-written overlay makes it refuse every shell command.
-  const tmp = `${file}.keel-tmp-${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(overlay, null, 2) + "\n");
-  renameSync(tmp, file);
-  console.log(`      ${c.green("✔")} removed ${found.length} rule(s); every other rule and key is kept`);
-  console.log(`      backup: ${backup.replace(homedir(), "~")}`);
-  console.log(`      undo: cp ${shQuote(backup)} ${shQuote(file)}`);
+  writeOverlay(file, overlay, {
+    indent: "      ",
+    done: `removed ${found.length} rule(s); every other rule and key is kept`,
+  });
   return 0;
 }
 

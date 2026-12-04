@@ -438,7 +438,8 @@ keel setup     names this machine and wires the adapters, writing to
                (--device <name> sets the activity-log device non-interactively)
                with gh signed in, it also shows your GitHub login and orgs
                and adds them to github.owners in your policy overlay on a
-               yes (--github-owners yes; backs the overlay up first)
+               yes (--github-owners yes; a dated backup first, and prints
+               the undo)
 keel update    pull the latest keel + any installed bridge plugins
                (the update slice of install.sh; the script stays the
                 full-ceremony path for backup, reset, and first install)
