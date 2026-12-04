@@ -136,6 +136,17 @@ before `bash.confirm`. A redirect exits like a block, with `REDIRECTED` and the 
 stderr, and the guard's log records the verdict `redirected`. Your overlay can add
 redirects of its own, each a `pattern` and a `reason` that names the safe form.
 
+If your overlay already steered these by hand, as `bash.blocked` or `bash.redirect`
+copies, `keel doctor` names each copy by its reason. An overlay block runs before every
+redirect, so a copy coarser than the shipped pattern keeps catching what the shipped rule
+lets through. A rule counts as a copy when its pattern catches every sample command
+listed for one shipped redirect in `policy/redirect-examples.json`; that is a sample, not
+a proof, so a broader rule (all of `curl`) is named too. `keel doctor --clean-overlay yes`
+removes the named rules after copying the overlay to `policy.json.keel-backup-<date>-<time>`,
+and prints the `cp` that undoes it. Without that flag, or a yes at a terminal, doctor
+writes nothing. It reads only `bash.blocked` and `bash.redirect`; your other rules and keys
+are kept.
+
 When a `bash.confirm` rule matches a command that chains others with `&&`, `||`, `;` or a
 newline, the guard redirects instead of asking: the reason names the rule and tells the
 agent to run the other commands first and the gated one alone, so only that one waits for
@@ -386,7 +397,10 @@ keel log       your activity records; --json feeds the week skill       (read-on
 keel search    what a Hindsight bank holds on a query, with sources;
                feeds the reflect skill. Logs each search's latency
                locally; --stats reads the log back
-keel doctor    verify prerequisites; exit 1 on problems                 (read-only)
+keel doctor    verify prerequisites; exit 1 on problems
+               (read-only, except --clean-overlay yes, which removes
+                policy-overlay rules a shipped redirect covers, after a
+                dated backup, and prints the undo)
 keel retain-id the id a memory file should be retained under, so the     (read-only)
                address is computed instead of remembered; --audit
                compares the Hindsight bank against the files on disk

@@ -20,7 +20,8 @@
  *   keel retain-id  the canonical Hindsight document id for a file; --audit
  *   keel setup      name this machine and wire the enabled adapters
  *   keel settings   recommended posture, each rule explained and linked
- *   keel doctor     verify prerequisites and configuration; exit 1 on problems
+ *   keel doctor     verify prerequisites and configuration; exit 1 on problems;
+ *                   --clean-overlay yes removes overlay rules a shipped redirect covers
  *   keel update     pull the latest keel and any installed bridge plugins
  *   keel migrate    restore marketplaces + plugins from a config a reset moved aside
  *   keel link       put keel on your PATH, via a shim that can't go stale
@@ -1610,7 +1611,8 @@ async function cmdSetup(argv) {
   return missing;
 }
 
-async function cmdDoctor() {
+async function cmdDoctor(argv = []) {
+  const flags = parseFlags(argv);
   const env = effectiveEnv();
   let problems = 0;
   console.log(`\n${c.bold("keel doctor")}\n`);
@@ -1960,10 +1962,147 @@ async function cmdDoctor() {
     }
   }
 
+  problems += await overlayRedundancyCheck(flags);
+
   editHabitCheck();
 
-  console.log(problems ? `\n${c.red(`${problems} problem(s)`)}\n` : `\n${c.green("all good")}\n`);
+  console.log(problems ?`\n${c.red(`${problems} problem(s)`)}\n` : `\n${c.green("all good")}\n`);
   process.exit(problems ? 1 : 0);
+}
+
+/**
+ * ── overlay rules a shipped redirect makes redundant (#41) ──────────────────
+ * Before 0.12 the owner steered agents with overlay blocks that copied shipped
+ * patterns and named a rewrite. The shipped policy now carries those as
+ * bash.redirect, and the copies become corpses: overlay blocks run before any
+ * redirect, and a copy coarser than the shipped pattern keeps catching
+ * commands the shipped rule lets through, with the old reason.
+ *
+ * "Duplicates" means: an overlay bash.blocked or bash.redirect pattern,
+ * compiled as the guard compiles it, catches every representative command
+ * policy/redirect-examples.json lists for one shipped redirect. That is a
+ * sample, not a proof of equivalence: a rule broader than the shipped one
+ * (all of curl, say) is flagged too, which is why removal needs a yes and the
+ * report names each rule by its own reason. bash.confirm and bash.allow are
+ * never read here; redirects run before confirms, so a confirm copy is inert.
+ *
+ * Removal is on consent only: --clean-overlay yes, or a yes at a terminal.
+ * A dated copy of the overlay is written first and the undo is printed.
+ */
+const POLICY_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "policy");
+
+function shQuote(s) {
+  return `'${String(s).replace(/'/g, "'\\''")}'`;
+}
+
+function stamp(d = new Date()) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+/** The shipped redirects with their example commands, or null if either file is unreadable. */
+function shippedRedirectExamples() {
+  try {
+    const shipped = JSON.parse(readFileSync(join(POLICY_DIR, "security.json"), "utf-8")).bash.redirect;
+    const { examples } = JSON.parse(readFileSync(join(POLICY_DIR, "redirect-examples.json"), "utf-8"));
+    return examples
+      .map((e) => ({ name: e.reason, commands: e.commands, shipped: shipped.find((r) => r.reason.startsWith(e.reason)) }))
+      .filter((e) => e.shipped && e.commands?.length);
+  } catch {
+    return null;
+  }
+}
+
+/** Overlay rules that catch every example of some shipped redirect. */
+function redundantOverlayRules(overlay, shipped) {
+  const found = [];
+  for (const section of ["blocked", "redirect"]) {
+    const rules = overlay?.bash?.[section];
+    if (!Array.isArray(rules)) continue;
+    rules.forEach((rule, index) => {
+      if (typeof rule?.pattern !== "string") return;
+      let re;
+      try {
+        re = new RegExp(rule.pattern, "i");
+      } catch {
+        return; // the guard fails closed on it; not this check's finding
+      }
+      const by = shipped.find((s) => s.commands.every((cmd) => re.test(cmd)));
+      if (by) found.push({ section, index, reason: String(rule.reason ?? rule.pattern), by: by.name });
+    });
+  }
+  return found;
+}
+
+async function overlayRedundancyCheck(flags) {
+  const file = policyOverlayPath();
+  const where = file.replace(homedir(), "~");
+  if (!existsSync(file)) return 0;
+  let text, overlay;
+  try {
+    text = readFileSync(file, "utf-8");
+    overlay = JSON.parse(text);
+    if (!overlay || typeof overlay !== "object" || Array.isArray(overlay)) throw new Error("not an object");
+  } catch (e) {
+    console.log(`  ${c.red("✖")} policy overlay is not valid JSON — the guard refuses every shell command while it is broken`);
+    console.log(`      file:  ${where}`);
+    console.log(`      error: ${String(e?.message ?? e)}`);
+    console.log(`      fix: correct the JSON, or move the file aside to fall back to the shipped policy`);
+    return 1;
+  }
+  const shipped = shippedRedirectExamples();
+  if (!shipped) {
+    console.log(`  ${c.dim("○")} policy overlay not checked ${c.dim("(no shipped policy beside this keel)")}`);
+    return 0;
+  }
+  const found = redundantOverlayRules(overlay, shipped);
+  if (!found.length) {
+    console.log(`  ${c.green("✔")} policy overlay: no rule duplicates a shipped redirect ${c.dim(where)}`);
+    return 0;
+  }
+
+  const short = (s) => (s.length > 90 ? `${s.slice(0, 89)}…` : s);
+  console.log(`  ${c.yellow("!")} ${found.length} rule(s) in your policy overlay duplicate a shipped redirect ${c.dim(where)}`);
+  for (const f of found) {
+    console.log(`      bash.${f.section}: ${short(f.reason.replace(/\s+/g, " "))}`);
+    console.log(`        ${c.dim(`covered by: ${f.by}`)}`);
+  }
+  console.log(`      ${c.dim("an overlay block runs before every redirect, so a copy coarser than the shipped pattern")}`);
+  console.log(`      ${c.dim("keeps catching commands the shipped rule lets through; judged by sample commands, so read each")}`);
+
+  let answer = String(flags["clean-overlay"] ?? "").toLowerCase();
+  if (answer === "true") answer = "yes"; // a bare --clean-overlay
+  if (!answer && stdin.isTTY) {
+    const rl = createInterface({ input: stdin, output: stdout });
+    answer = ((await ask1(rl, `      Remove them? [y/N] `)) ?? "").trim().toLowerCase();
+    rl.close();
+  }
+  if (answer === "y") answer = "yes";
+  if (answer !== "yes") {
+    if (answer) console.log(`      ${c.dim("not removed — declined")}`);
+    console.log(`      fix: keel doctor --clean-overlay yes ${c.dim("(backs the overlay up first and prints the undo)")}`);
+    return 0;
+  }
+
+  let backup = `${file}.keel-backup-${stamp()}`;
+  for (let n = 2; existsSync(backup); n++) backup = `${file}.keel-backup-${stamp()}-${n}`;
+  copyFileSync(file, backup);
+  for (const section of ["blocked", "redirect"]) {
+    const drop = new Set(found.filter((f) => f.section === section).map((f) => f.index));
+    if (!drop.size) continue;
+    const kept = overlay.bash[section].filter((_, i) => !drop.has(i));
+    if (kept.length) overlay.bash[section] = kept;
+    else delete overlay.bash[section];
+  }
+  // Written beside and renamed over: the guard reads this file on every tool
+  // call, and a half-written overlay makes it refuse every shell command.
+  const tmp = `${file}.keel-tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(overlay, null, 2) + "\n");
+  renameSync(tmp, file);
+  console.log(`      ${c.green("✔")} removed ${found.length} rule(s); every other rule and key is kept`);
+  console.log(`      backup: ${backup.replace(homedir(), "~")}`);
+  console.log(`      undo: cp ${shQuote(backup)} ${shQuote(file)}`);
+  return 0;
 }
 
 /**
@@ -3423,7 +3562,7 @@ switch (cmd) {
   case "retain-id":
     process.exit(await cmdRetainId(process.argv.slice(3)));
   case "doctor":
-    await cmdDoctor();
+    await cmdDoctor(process.argv.slice(3));
     break;
   case "update":
     cmdUpdate();
@@ -3445,7 +3584,9 @@ ${c.bold("keel")} — configures third-party memory backends for Claude Code
   keel retain-id the bank id for a memory file  ${c.dim("<path>... | --audit")}
   keel setup     interactive wiring         ${c.dim("--<adapter>-… flags, --unset memory|reflect, --github-owners yes|no")}
   keel settings  recommended posture, with reasons  ${c.dim("--list to read without applying")}
-  keel doctor    verify; exit 1 on problems
+  keel doctor    verify; exit 1 on problems  ${c.dim("--clean-overlay yes|no")}
+                 ${c.dim("also names policy-overlay rules a shipped redirect makes redundant;")}
+                 ${c.dim("--clean-overlay yes removes them after a dated backup, printing the undo")}
   keel update    pull the latest keel + bridge plugins
   keel migrate   restore marketplaces + plugins from a config a reset moved aside
                  ${c.dim("--all | --pick | --none, --from DIR, --dry-run")}
