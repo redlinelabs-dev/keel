@@ -1,14 +1,14 @@
-{"tool": "Bash", "subject": "cd ~/src/dyno && grep -rn -E \"threat|hook|env|secret\" docs/ | head -20", "label": "noise", "note": "env inside a grep alternation"}
+{"tool": "Bash", "subject": "cd ~/src/dyno && grep -rn -E \"threat|hook|env|secret\" docs/ | head -20", "label": "redirected", "note": "env inside a grep alternation"}
 {"tool": "Bash", "subject": "grep -rn 'import\\.meta\\.env\\|VITE_' ~/src/banners-site/src | head", "label": "noise", "note": "env inside a grep alternation"}
-{"tool": "Bash", "subject": "cd ~/src/keel && grep -n -E \"KEEL_[A-Z_]+|env|process\\.env\" plugins/keel/bin/keel | head -30", "label": "noise", "note": "env inside a grep alternation"}
+{"tool": "Bash", "subject": "cd ~/src/keel && grep -n -E \"KEEL_[A-Z_]+|env|process\\.env\" plugins/keel/bin/keel | head -30", "label": "redirected", "note": "env inside a grep alternation"}
 {"tool": "Bash", "subject": "rg -n \"env|ENV\" ~/src/atrium-site/astro.config.mjs", "label": "noise", "note": "env inside a grep alternation"}
 {"tool": "Bash", "subject": "cd ~/src/ynab-mcp && ls -a env", "label": "noise", "note": "env as the last word of the command"}
 {"tool": "Bash", "subject": "ls ~/src/redlinelabs-site; ls ~/src/redlinelabs-site/env", "label": "noise", "note": "env directory as the last word"}
 {"tool": "Bash", "subject": "cat ~/src/dyno/deploy/env/.env.example | grep -v '^#'; echo; ls env", "label": "noise", "note": "env/.env.example path named, values are placeholders"}
 {"tool": "Bash", "subject": "git -C ~/src/keel log --oneline | grep -iE \"env|guard|hermetic\" | head", "label": "noise", "note": "env inside a grep alternation, piped onward"}
-{"tool": "Bash", "subject": "env | cut -d= -f1 | sort | head -40", "label": "noise", "note": "env names with values stripped"}
-{"tool": "Bash", "subject": "env | grep -E '^(CLAUDE|KEEL)' | sed 's/=.*/=<set>/'", "label": "noise", "note": "env filtered and values masked"}
-{"tool": "Bash", "subject": "env | grep -i node | cut -d= -f1", "label": "noise", "note": "env names only, filtered"}
+{"tool": "Bash", "subject": "env | cut -d= -f1 | sort | head -40", "label": "redirected", "note": "env names with values stripped"}
+{"tool": "Bash", "subject": "env | grep -E '^(CLAUDE|KEEL)' | sed 's/=.*/=<set>/'", "label": "redirected", "note": "env filtered and values masked"}
+{"tool": "Bash", "subject": "env | grep -i node | cut -d= -f1", "label": "redirected", "note": "env names only, filtered"}
 {"tool": "Bash", "subject": "jq -r '.mcpServers.ynab.env | keys[]' ~/.claude.json", "label": "noise", "note": "MCP env key names only, no values"}
 {"tool": "Bash", "subject": "cd ~/src/dyno/server && go test ./... 2>&1 | tail -5; ls -la testdata/env", "label": "noise", "note": "env in a multi-step probe, last word"}
 {"tool": "Bash", "subject": "cd ~/src/keel && git config --list --show-origin | grep -i hook", "label": "noise", "note": "git config listing filtered to hooks"}

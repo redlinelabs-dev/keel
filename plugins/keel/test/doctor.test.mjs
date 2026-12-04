@@ -222,6 +222,12 @@ describe("doctor audits the edit habit from CLAUDE.md and the guard's own log", 
     assert.match(r.line, /0 of 1 shell-command ask/);
   });
 
+  test("a redirected record is read without error and is not counted as an ask", () => {
+    const r = run(null, [["redirected", SED], ["redirected", "env"], ["confirm", "ls"]]);
+    assert.equal(r.status, 0, r.stdout);
+    assert.match(r.line, /0 of 1 shell-command ask/);
+  });
+
   test("a rule must name the tool and the shell shape in one paragraph", () => {
     const r = run("Use the Edit tool.\n\nAvoid sed.\n", [["confirm", SED]]);
     assert.match(r.line, /edit habit: no paragraph/);
