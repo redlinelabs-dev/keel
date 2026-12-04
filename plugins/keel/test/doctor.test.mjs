@@ -1028,6 +1028,39 @@ describe("doctor flags overlay rules a shipped redirect makes redundant", () => 
     }
   });
 
+  /**
+   * The overlay path is computed twice: USER_POLICY in the guard and
+   * policyOverlayPath() in bin/keel. A shared module would be one source, but
+   * a static import is a new way for the guard to crash before it can fail
+   * closed (a crashed hook is non-blocking), and tests copy the guard alone.
+   * So the two are pinned to agree: for each way the path is chosen, the file
+   * the guard names in a redirect is the one doctor reads.
+   */
+  test("the guard and doctor agree on the overlay path", () => {
+    const cases = [
+      ["the default under HOME", (root) => ({})],
+      ["XDG_CONFIG_HOME", (root) => ({ XDG_CONFIG_HOME: join(root, "xdg") })],
+      ["KEEL_POLICY_FILE", (root) => ({ KEEL_POLICY_FILE: join(root, "elsewhere", "p.json"), XDG_CONFIG_HOME: join(root, "xdg") })],
+    ];
+    for (const [name, make] of cases) {
+      const w = world(ok);
+      const env = { ...process.env, HOME: w.root, CLAUDE_CONFIG_DIR: w.cfg, ...make(w.root) };
+      for (const k of ["KEEL_POLICY_FILE", "XDG_CONFIG_HOME"]) if (!(k in make(w.root))) delete env[k];
+      const g = spawnSync(process.execPath, [GUARD], {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git config --list" } }),
+        encoding: "utf-8",
+        env: { ...env, KEEL_ACTIVITY_DIR: join(w.root, "act") },
+      });
+      const path = /exempt it in (\S+):\n/.exec(g.stderr)?.[1];
+      assert.ok(path?.startsWith(w.root), `${name}: guard named ${path}\n${g.stderr}`);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "{}\n");
+      const d = spawnSync(process.execPath, [KEEL, "doctor"], { encoding: "utf-8", env: { ...env, PATH: `${w.bin}:${process.env.PATH}` } });
+      assert.ok(d.stdout.includes(path.replace(w.root, "~")), `${name}: doctor did not read ${path}\n${d.stdout}`);
+      rmSync(w.root, { recursive: true, force: true });
+    }
+  });
+
   test("keel help names the check and its switch", () => {
     const r = spawnSync(process.execPath, [KEEL, "help"], { encoding: "utf-8" });
     const block = r.stdout.slice(r.stdout.indexOf("keel doctor"), r.stdout.indexOf("keel update"));
