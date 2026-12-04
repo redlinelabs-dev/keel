@@ -115,6 +115,18 @@ import Base from "../layouts/Base.astro";
             a policy that allows everything still can't approve its own rewrite. A shell
             path hidden behind a variable can get through. The file tool check catches
             it.</li>
+            <li id="unattended"><strong>Unattended runs.</strong> Launched with
+            <code>KEEL_GUARD_UNATTENDED=1</code>, every point where the guard would prompt
+            blocks instead: shell-command prompts, <code>paths.confirmRead</code>,
+            <code>paths.confirmWrite</code>, and edits or shell writes to the policy file.
+            The reason tells the agent to skip the step, list it in its final report, and
+            carry on; that part is instruction text. The step doesn't run either way. A
+            chain is split first, so only the gated command is skipped. Only the value
+            <code>1</code> turns it on, never Claude Code's permission mode. The log
+            records each one as <code>unattended</code> with the rule's reason:
+            <code>grep '"verdict":"unattended"'</code> over
+            <code>~/.claude/keel/activity/security-*.jsonl</code> lists what was
+            skipped.</li>
             <li><strong>Off switch.</strong> <code>KEEL_GUARD_OFF=1</code> turns all of it
             off.</li>
             <li><strong>Not a sandbox.</strong> Claude Code has its own OS-level

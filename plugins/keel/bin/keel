@@ -1980,7 +1980,8 @@ async function cmdDoctor() {
  *     tool and sed or heredocs. A text match. It can't tell whether agents
  *     follow it, and it reads only CONFIG_DIR/CLAUDE.md, not project files.
  *   - working: of the guard's shell-command asks in the last 7 days (its own
- *     security log), how many were sed -i or heredoc scripts, the shapes
+ *     security log, where an `unattended` block stands in for the ask it
+ *     replaced), how many were sed -i or heredoc scripts, the shapes
  *     isShellEdit names. A heredoc script may only read; the count says
  *     what the command looked like, not what it did.
  *
@@ -2140,7 +2141,10 @@ function editHabit(now = Date.now()) {
       let r;
       try { r = JSON.parse(line); } catch { continue; }
       if (!r || typeof r !== "object") continue;
-      if (r.verdict !== "confirm" || r.tool !== "Bash" || !(Date.parse(r.ts) >= since)) continue;
+      // An unattended record is a confirm nobody could answer, so it counts
+      // as the ask it replaced; a redirected one never reached the owner.
+      const asked = r.verdict === "confirm" || r.verdict === "unattended";
+      if (!asked || r.tool !== "Bash" || !(Date.parse(r.ts) >= since)) continue;
       asks++;
       if (isShellEdit(String(r.subject ?? ""))) edits++;
     }
