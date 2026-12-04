@@ -14,7 +14,7 @@ The point is leverage, not bulk — a minimal customization of the stock tool th
 a second brain across projects and machines, without keel ever becoming a second
 product you maintain.
 
-> **Status:** v0.11, personal tool built in the open. Issues and PRs welcome and may be
+> **Status:** v0.12, personal tool built in the open. Issues and PRs welcome and may be
 > politely declined. Fork freely; that's what the licence is for.
 
 ---
