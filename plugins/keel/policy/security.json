@@ -100,8 +100,13 @@
         "reason": "Uploading a local file over HTTP (possible data exfiltration)"
       },
       {
-        "pattern": "\\bgh\\s+(?:gist\\s+create|pr\\s+create)\\b",
-        "reason": "Publishing local content to GitHub (gist/PR) \u2014 confirm intended"
+        "pattern": "\\bgh\\s+gist\\s+create\\b",
+        "reason": "Publishing local content to a GitHub gist, which can be public whoever owns it \u2014 confirm intended"
+      },
+      {
+        "pattern": "\\bgh\\s+pr\\s+create\\b",
+        "reason": "Opening a pull request to a repo whose owner is not on github.owners in your policy overlay \u2014 confirm intended",
+        "skipWhenOwnersListed": true
       },
       {
         "pattern": "\\b(?:nc|ncat|socat)\\b[^\\n]*(?:\\s(?:-e|--exec)\\b|\\b[0-9]{2,5}\\b)",

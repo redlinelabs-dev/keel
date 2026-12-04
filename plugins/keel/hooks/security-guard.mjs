@@ -221,13 +221,16 @@ if (!policy || typeof policy !== "object" || !policy.bash || typeof policy.bash 
  * disappears the next time keel updates itself. This file lives outside the
  * cache and survives.
  *
- * Three things it can do:
+ * What it can hold:
  *   bash.allow    patterns that EXEMPT a command from every shipped block rule.
  *                 Checked first and wins outright. This is the control you keep
  *                 when a shipped rule is wrong for your machine.
  *   bash.blocked  additional rules, appended to the shipped ones.
  *   bash.redirect likewise.
  *   bash.confirm  likewise.
+ *   github.owners GitHub owners whose repos `gh pr create` may target without
+ *                 a confirm (see prToListedOwners). Read from the overlay only;
+ *                 the shipped policy carries none.
  *
  * A malformed overlay fails CLOSED for Bash rather than being ignored. Silently
  * dropping it is the worse failure: you'd believe a rule you wrote is in force
@@ -289,7 +292,12 @@ if (overlay) {
 function compile(rules) {
   return (rules ?? []).map((r) => {
     try {
-      return { re: new RegExp(r.pattern, "i"), reason: r.reason, skipWhenGitTracked: r.skipWhenGitTracked === true };
+      return {
+        re: new RegExp(r.pattern, "i"),
+        reason: r.reason,
+        skipWhenGitTracked: r.skipWhenGitTracked === true,
+        skipWhenOwnersListed: r.skipWhenOwnersListed === true,
+      };
     } catch (e) {
       if (tool === "Bash") {
         block(
@@ -794,6 +802,92 @@ function onlyTrackedEnvFiles(raw) {
   });
 }
 
+// ── pull requests to listed owners' repos (Bash) ────────────────────────────
+
+/**
+ * A pull request is judged by whose repo it targets, not by draft state
+ * (ADR-0006): a draft publishes the same content, and `gh pr ready` is not
+ * guarded. The confirm rule marked skipWhenOwnersListed (the shipped `gh pr
+ * create` rule) is skipped only when all of these hold:
+ *
+ *   - the whole command, message payloads stripped, is one `gh pr create`
+ *     with no separator, pipe, redirect, substitution, variable or backslash,
+ *     so nothing runs first and nothing hides a flag from this parse;
+ *   - every remote URL `git remote -v` prints (fetch and push, insteadOf
+ *     applied) is a github.com URL whose owner is on the overlay's
+ *     github.owners list, compared without regard to case. A remote that is
+ *     not plainly github.com keeps the confirm: gh can map an ssh host alias
+ *     to GitHub, and this check can't see that mapping;
+ *   - every remote's gh-resolved default (other than "base"), any -R/--repo
+ *     value and GH_REPO name a listed owner too.
+ *
+ * Git is asked with ADR-0005's hardening (gitSays): time limits, no lazy
+ * fetch, fsmonitor off, protocol disabled, GIT_* dropped. No network call, and
+ * gh's credentials are never read. Remote config is local and rewritable, so
+ * this is a seatbelt against accidents, not a defence against an agent set on
+ * evading it. An empty or missing list keeps the confirm.
+ */
+const GITHUB_REMOTE =
+  /^(?:(?:https?|ssh|git):\/\/(?:[^@/\s]+@)?github\.com(?::\d+)?\/|(?:[^@/\s:]+@)?github\.com:)([A-Za-z0-9-]+)\/[A-Za-z0-9._-]+?(?:\.git)?\/?$/i;
+const REPO_ARG = /^(?:github\.com\/)?([A-Za-z0-9-]+)\/[A-Za-z0-9._-]+$/i;
+
+function githubOwners() {
+  const list = overlay?.github?.owners;
+  if (!Array.isArray(list)) return [];
+  return list.filter((o) => typeof o === "string" && o.trim()).map((o) => o.trim().toLowerCase());
+}
+
+function repoOwner(value) {
+  const v = String(value ?? "");
+  const m = GITHUB_REMOTE.exec(v) ?? REPO_ARG.exec(v);
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** The listed owners this PR targets, or null when the confirm must stand. */
+function prToListedOwners(raw) {
+  const owners = githubOwners();
+  if (owners.length === 0) return null;
+  const cwd = typeof input?.cwd === "string" ? input.cwd : "";
+  if (!cwd.startsWith("/")) return null;
+
+  const text = stripMessagePayloads(raw).trim();
+  if (!/^gh[ \t]+pr[ \t]+create(?:[ \t]|$)/.test(text)) return null;
+  if (/[;&|<>`$\\\n\r]/.test(text)) return null;
+
+  const targets = [];
+  const words = text.split(/[ \t]+/);
+  for (let i = 3; i < words.length; i++) {
+    const w = words[i];
+    if (w === "--repo" || /^-[A-Za-z]*R$/.test(w)) targets.push(words[++i]);
+    else if (w.startsWith("--repo=")) targets.push(w.slice(7));
+    else if (/^-[A-Za-z]*R./.test(w)) targets.push(w.slice(w.indexOf("R") + 1));
+  }
+  if (process.env.GH_REPO !== undefined) targets.push(process.env.GH_REPO);
+
+  const deadline = Date.now() + 3000;
+  const remotes = gitSays(cwd, ["remote", "-v"], deadline);
+  if (remotes.status !== 0 || !remotes.out) return null;
+  for (const line of remotes.out.split("\n")) {
+    const m = /^\S+\t(\S+) \((?:fetch|push)\)$/.exec(line);
+    if (!m) return null;
+    targets.push(m[1]);
+  }
+  const resolved = gitSays(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"], deadline);
+  if (resolved.status !== 0 && resolved.status !== 1) return null;
+  for (const line of resolved.out ? resolved.out.split("\n") : []) {
+    const value = line.slice(line.indexOf(" ") + 1);
+    if (value !== "base") targets.push(value);
+  }
+
+  const matched = new Set();
+  for (const t of targets) {
+    const owner = repoOwner(t);
+    if (!owner || !owners.includes(owner)) return null;
+    matched.add(owner);
+  }
+  return [...matched];
+}
+
 // ── dispatch ────────────────────────────────────────────────────────────────
 if (tool === "Bash") {
   const raw = String(ti.command ?? "");
@@ -895,6 +989,13 @@ if (tool === "Bash") {
       if (r.skipWhenGitTracked && onlyTrackedEnvFiles(raw)) {
         record("allowed", "a plain read of .env files tracked by git, not ignored, and identical to the remote's copy", raw);
         continue;
+      }
+      if (r.skipWhenOwnersListed) {
+        const owners = prToListedOwners(raw);
+        if (owners) {
+          record("allowed", `a pull request to a repo owned by ${owners.join(", ")}, listed in github.owners in your policy overlay`, raw);
+          continue;
+        }
       }
       record("confirm", r.reason, raw);
       ask(`[keel] ${r.reason}\n\nCommand: ${raw.slice(0, 300)}\n\nProceed?`);

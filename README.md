@@ -126,6 +126,19 @@ redirect, quotes, a variable, a wrapper such as `env` or `sudo`, a git error, or
 fetch off; `KEEL_TRACKED_ENV_OFF=1` turns the skip off. The Read tool is not gated on
 `.env` files at all.
 
+`gh pr create` asks unless the pull request goes to a repo whose owner you listed under
+`github.owners` in your policy overlay (`{ "github": { "owners": ["you", "your-org"] } }`,
+compared without regard to case). Draft or not makes no difference. The ask is skipped only
+when the whole command is one `gh pr create` with no separator, pipe, redirect, variable or
+substitution outside its quoted title and body; every URL `git remote -v` prints is a
+`github.com` URL with a listed owner; and any `-R`/`--repo`, `GH_REPO` or `gh-resolved`
+default names a listed owner too. A remote on another host, an ssh host alias included,
+keeps the ask. Git is asked with the same hardening as the `.env` check, with no network
+call and no reading of `gh`'s credentials. Remote config is local and an agent can rewrite
+it, so this is a seatbelt against accidents, not a defence against an agent set on evading
+it. An empty or missing list keeps the ask. `gh gist create` always asks, because a gist can
+be public whoever owns it.
+
 An agent that edits a file through the shell (`sed -i`, a `python - <<EOF` script)
 puts the new text in the command, so a test that mentions an attack shape gets asked
 about. The guard can't tell that apart from the real thing, so the fix is instruction
