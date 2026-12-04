@@ -104,6 +104,15 @@ reads as a command start, so `"hook|env|secret"` is redirected to `[e]nv`.
 Both are pattern checks on the command text, so some shapes reach neither (`"env" | grep`,
 `x=$(env)`, `scripts/env` without `./`, `stdbuf /opt/env`), and `bash.allow` exempts either.
 
+`rm` with `-r`/`-f` (or `--recursive`/`--force`) on a path built from a variable is
+redirected too: an empty variable turns `rm -rf "$DIR/x"` into `rm -rf /x`. The reason
+names the rewrite: guard each variable as `"${VAR:?}"`, so an empty one stops the
+command, or use a literal path. The rule needs `rm` where a command starts (the line's
+start, after `;`, `&`, `|`, `(`, `{` or a backtick, or after `do`, `then`, `else`,
+`xargs`, `sudo` or `exec`) and a `$NAME` or `${NAME}` later in the same command. It
+doesn't reach `$1`, `$@`, `$(...)` or `${NAME:-default}`. `rm -rf $HOME` and its kin
+still hit the catastrophe block, which runs first.
+
 `bash.redirect` is checked after the blocks (`bash.blocked` and protected deletions) and
 before `bash.confirm`. A redirect exits like a block, with `REDIRECTED` and the reason on
 stderr, and the guard's log records the verdict `redirected`. Your overlay can add

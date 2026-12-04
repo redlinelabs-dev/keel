@@ -296,3 +296,13 @@ test("the install page's off-switch table has every *_OFF key the code reads", (
   assert.ok(inCode.size > 0, "found no *_OFF keys in the code");
   assert.deepEqual([...table].sort(), [...inCode].sort(), "install.astro off-switch table vs the code");
 });
+
+// #36 shipped a redirect no rule had before: rm -r/-f on a variable path.
+// The README and the technical page name it and its rewrite.
+test("the variable-path rm redirect is listed with its rewrite", () => {
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  const page = readFileSync(join(pagesDir, "technical.astro"), "utf8");
+  assert.match(readme, /path built from a variable is\s+redirected/);
+  assert.match(readme, /`"\$\{VAR:\?\}"`/);
+  assert.match(page, /"\$&#123;VAR:\?&#125;"/);
+});
