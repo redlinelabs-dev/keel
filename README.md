@@ -135,8 +135,9 @@ are confirmed as a secret file sent to the network, not redirected.
 
 `bash.redirect` is checked after the blocks (`bash.blocked` and protected deletions), and
 only when no `bash.confirm` rule matches the command (a confirm skipped for a tracked `.env`
-or a listed owner doesn't count). A redirect exits like a block, with `REDIRECTED` and the reason on
-stderr, and the guard's log records the verdict `redirected`. Your overlay can add
+or a listed owner doesn't count). A redirect exits like a block, with `REDIRECTED`, the
+reason and, like a block, the `bash.allow` entry that would exempt it and your overlay's
+path on stderr, and the guard's log records the verdict `redirected`. Your overlay can add
 redirects of its own, each a `pattern` and a `reason` that names the safe form.
 
 If your overlay already steered these by hand, as `bash.blocked` or `bash.redirect`

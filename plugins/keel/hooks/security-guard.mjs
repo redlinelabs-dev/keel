@@ -134,10 +134,16 @@ function block(reason, detail) {
 /**
  * Refuse, naming the safe rewrite (ADR-0006). The same exit-2 signal as a
  * block, labelled differently so the agent reads it as "retry like this", not
- * "stop". The reason carries the rewrite; nothing here offers a way around it.
+ * "stop". The reason carries the rewrite. Like block(), it names the off
+ * switch, a bash.allow entry in the overlay, addressed to the owner: an agent
+ * editing that file meets the policy's own confirm.
  */
 function redirect(reason, detail) {
-  process.stderr.write(`[keel] REDIRECTED: ${reason}\n${detail ? `\n${detail}\n` : ""}`);
+  process.stderr.write(
+    `[keel] REDIRECTED: ${reason}\n${detail ? `\n${detail}\n` : ""}` +
+      `\nIf this is wrong for the owner's machine, they can exempt it in ${USER_POLICY}:\n` +
+      `  { "bash": { "allow": [ { "pattern": "<regex>", "reason": "why" } ] } }\n`,
+  );
   process.exit(2);
 }
 

@@ -712,6 +712,18 @@ describe("chain split: a confirm inside a chain is redirected to run alone", () 
     assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0}ms`);
   });
 
+  // Every redirect names its off switch the way a block does: a bash.allow
+  // entry in the overlay, with the overlay's path (ADR-0006).
+  for (const [name, cmd] of [["a rule redirect", "git config --list"], ["a chain split", "mkdir -p out && chmod 777 out"]]) {
+    test(`${name} names the bash.allow off switch and the overlay path`, () => {
+      const file = "/tmp/keel-nowhere/policy.json";
+      const r = logged(cmd, { KEEL_POLICY_FILE: file });
+      assert.ok(isRedirect(r), r.stderr);
+      assert.ok(r.stderr.includes(file), r.stderr);
+      assert.match(r.stderr, /"bash": \{ "allow": \[/);
+    });
+  }
+
   test("KEEL_GUARD_OFF=1 allows a chained confirm", () => {
     assert.ok(isAllow(logged(`git push -u origin HEAD && ${PR}`, { KEEL_GUARD_OFF: "1" })));
   });
