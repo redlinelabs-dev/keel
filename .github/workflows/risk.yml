@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   risk:
-    uses: JimmayVV/fleet-ci/.github/workflows/risk.yml@v1
+    uses: JimmayVV/fleet-ci/.github/workflows/risk.yml@v2
     with:
       # Anything that changes what ships to a user's machine, or how CI
       # decides to merge, waits for a human.
