@@ -18,7 +18,7 @@ jobs:
       pull-requests: write
       issues: read
       id-token: write
-    uses: JimmayVV/fleet-ci/.github/workflows/claude-review.yml@v1
+    uses: JimmayVV/fleet-ci/.github/workflows/claude-review.yml@v2
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
   arm:
