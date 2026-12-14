@@ -33,4 +33,4 @@ jobs:
         .editorconfig
         .gitignore
   dependabot:
-    uses: JimmayVV/fleet-ci/.github/workflows/dependabot-automerge.yml@v1
+    uses: JimmayVV/fleet-ci/.github/workflows/dependabot-automerge.yml@v2
