@@ -26,4 +26,4 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: JimmayVV/fleet-ci/.github/workflows/review-automerge.yml@v1
+    uses: JimmayVV/fleet-ci/.github/workflows/review-automerge.yml@v2
